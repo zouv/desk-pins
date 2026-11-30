@@ -66,7 +66,7 @@ WPF 便签 / 管理 / 设置
 | src/DeskPins.App/MarkdownList.cs | Markdown 列表段落：行首标记、悬挂缩进、层级前缀与下一标记计算；不依赖 WPF List |
 | src/DeskPins.App/MarkdownEditing.cs | 行首标记自动格式化、回车行内提交、纯文本粘贴转换与插入；由 TextEditor 的键盘 / 粘贴事件调用 |
 | src/DeskPins.App/MarkdownExporter.cs | FlowDocument → Markdown（标题 / 列表 / 强调 / 链接 / 代码块，允许有损）；`.md` 导出使用 |
-| src/DeskPins.App/CollectionsWindow.cs | 联系人完整草稿表单、收藏文件夹 / 标签批量管理；同文件 StackDockWindow 为统一竖排堆叠面板（便签式外观，单击行展开，极简模式隐藏名称） |
+| src/DeskPins.App/CollectionsWindow.cs | 联系人完整草稿表单、收藏文件夹 / 标签批量管理；同文件 StackDockWindow 为圆角横向暗色堆叠标签条（6px 置顶色块 + 可拖动排序页签；普通 / 极简两种页签内容） |
 | src/DeskPins.App/SettingsWindow.cs | 非模态九页设置、独立草稿、全字段校验定位、样式预览、快捷键分组搜索及即时数据维护 |
 | src/DeskPins.App/SettingsFieldState.cs | 跨页面 / 样式保留 Raw / Error 与定位信息；Check 仅把合法输入应用到草稿 |
 | src/DeskPins.App/UiTheme.cs | 局部窗口字体、系统高对比度色刷、输入与按钮样式；不注入 Application 全局资源 |
@@ -75,7 +75,7 @@ WPF 便签 / 管理 / 设置
 | src/DeskPins.App/BackupBrowserWindow.cs | 只读备份列表、多选计数与覆盖说明；恢复统一调用 AppHost.RestoreBackup |
 | src/DeskPins.App/Localization.cs | 内置中英文资源；自定义 JSON 语言文件继续由 Ui.LoadLanguage 读取 |
 | src/DeskPins.App/DataLocation.cs | 默认 / 自定义数据目录解析与 `%LOCALAPPDATA%/DeskPins/data-directory.txt` 指针文件 |
-| src/DeskPins.App/WindowResize.cs | 无边框便签 / 堆叠面板的边缘拖拽缩放与最小尺寸计算 |
+| src/DeskPins.App/WindowResize.cs | 无边框便签的边缘拖拽缩放与最小尺寸计算 |
 | src/DeskPins.App/TextFormatWindow.cs | 选区 / 全文格式窗口：仅应用显式修改的字体、整数 px 字号、样式、颜色与高亮，保留混合格式 |
 | src/DeskPins.App/TextContextMenu.cs | 桌面便签与管理器正文共用的右键菜单（格式 / Markdown / 段落 / 插入 / 查找 / 高亮）；粘贴与查找等窗口动作由调用方注入 |
 | tests/DeskPins.Tests/ | 无第三方框架的 STA 回归；自建临时数据，结束后清理 |

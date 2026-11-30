@@ -282,7 +282,7 @@ namespace DeskPins.App
             {"父文件夹", "Parent folder"}, {"文件夹不能循环嵌套。", "Folders cannot be nested in a loop."},
             {"堆叠名称", "Stack name"}, {"重命名…", "Rename…"}, {"颜色…", "Color…"}, {"打开堆叠（保留便签）", "Close stack (keep notes)"},
             {"关闭堆叠（保留便签）", "Close stack (keep notes)"}, {"关闭堆叠内便签", "Close notes in stack"}, {"展开 / 收拢", "Expand / collapse"},
-            {"全部展开", "Expand all"}, {"全部收拢", "Collapse all"}, {"置顶堆叠面板", "Keep stack panel on top"}, {"极简模式（隐藏名称）", "Minimal mode (hide names)"},
+            {"全部展开", "Expand all"}, {"全部收拢", "Collapse all"}, {"置顶堆叠面板", "Keep stack panel on top"}, {"极简模式（隐藏名称）", "Minimal mode (hide names)"}, {"拖动移动堆叠面板", "Drag to move stack panel"},
             {"提醒设置", "Reminder"}, {"时间", "Time"}, {"分钟数", "Minutes"}, {"清除", "Clear"}, {"稍后提醒", "Snooze"},
             {"发送便签到休眠", "Send note to sleep"}, {"时间方式", "Time mode"}, {"指定日期时间", "Specific date and time"},
             {"从现在开始（分钟）", "From now (minutes)"}, {"开始日期", "Start date"}, {"日期", "Date"}, {"分钟数（大于 0）", "Minutes (greater than 0)"},

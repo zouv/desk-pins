@@ -9,6 +9,7 @@
 | 程序图标 | `assets/icons/DeskPins.ico`、`DeskPins.App.csproj` 的 `ApplicationIcon` | 程序与窗口图标 |
 | JSON 皮肤 | `assets/skins/*.json`、`AppHost.Skin` / `ValidateSkin` | 标题栏颜色、按钮动作；示例见 `classic-plus.json` |
 | 颜色 / 阴影 | `Ui.Brush` / `Ui.NoteShadow` | 便签与管理器共用的画刷、阴影生成 |
+| 堆叠面板暗色浮条 | `UiTheme.DarkBar*` / `DarkMenu*`、`CollectionsWindow.StackDockWindow.TintHex` / `ApplyDarkMenu` | 6px 圆角、仅左右描边、页签贴边的暗色浮条与暗色右键菜单；高对比度退回系统色 |
 | 语言资源 | `Localization.cs`、`Ui.Text` | 内置中英文映射；自定义 JSON 由 `Ui.LoadLanguage` 读取 |
 
 ## 6. 运维 / 脚本（不碰业务即可独立维护）

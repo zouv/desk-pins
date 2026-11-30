@@ -19,6 +19,11 @@ namespace DeskPins.App
         public static Brush Danger => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Ui.Brush("#B42318");
         public static Brush Selected => SystemParameters.HighContrast ? SystemColors.HighlightBrush : Ui.Brush("#E6F1FB");
 
+        // 暗色浮条（堆叠面板）专用配色；高对比度由使用处退回系统色。
+        public const string DarkBarBackground = "#3A434F", DarkBarBorder = "#4C5764", DarkBarHover = "#47515F";
+        public const string DarkMenuBackground = "#3E4855", DarkMenuHighlight = "#4F5A69", DarkMenuBorder = "#586473";
+        public const string DarkText = "#F1F4F8", DarkMuted = "#B5BFCC";
+
         public static void Apply(Window window)
         {
             window.Background = Surface; window.Foreground = Text;
