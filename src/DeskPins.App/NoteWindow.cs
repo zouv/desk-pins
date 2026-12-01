@@ -76,7 +76,12 @@ namespace DeskPins.App
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) }; saveTimer.Tick += (s, e) => Flush();
             fontSizeTipTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) }; fontSizeTipTimer.Tick += (s, e) => { fontSizeTipTimer.Stop(); fontSizeTip.Visibility = Visibility.Collapsed; };
             CreateEditor();
-            SourceInitialized += (s, e) => { Native.ToolWindow(this); Native.SetGhost(this, Note.Ghost); };
+            SourceInitialized += (s, e) =>
+            {
+                Native.ToolWindow(this); Native.SetGhost(this, Note.Ghost);
+                var src = PresentationSource.FromVisual(this) as HwndSource;
+                if (src != null) src.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) => { if (msg == 0x0011 || (msg == 0x0016 && w.ToInt64() != 0)) Host.BeginSessionEnding(); else if (msg == 0x0016) Host.CancelSessionEnding(); return IntPtr.Zero; });
+            };
             Activated += (s, e) => { ApplyAppearance(); Host.NoteActivated(this); Host.BringStacksForward(); }; Deactivated += (s, e) => { Flush(); ApplyAppearance(); };
             LocationChanged += Location; SizeChanged += (s, e) => { if (internalChange || Note.Rolled) return; Note.Width = Width; Note.Height = Height; Note.ExpandedHeight = Height; QueueSave(); };
             PreviewKeyDown += HandleKeyDown; PreviewKeyUp += HandleKeyUp;
@@ -242,7 +247,7 @@ namespace DeskPins.App
         {
             if (Note.Scrollbar || Note.Rolled || TextEditor == null || !IsLoaded) return; var rect = TextEditor.Document.ContentEnd.GetCharacterRect(LogicalDirection.Backward); if (rect.IsEmpty) return; double height = Math.Max(60, Math.Min(SystemParameters.WorkArea.Height - 40, rect.Bottom + 34)); if (Math.Abs(height - Height) < 2) return; double bottom = Top + Height; internalChange = true; Height = height; if (Note.Stand) Top = bottom - height; internalChange = false; Note.Height = Note.ExpandedHeight = height; QueueSave();
         }
-        private void ClosingWindow(object sender, CancelEventArgs e) { if (closing || Host.Exiting) return; e.Cancel = true; Flush(); Host.CloseNotes(Note); }
+        private void ClosingWindow(object sender, CancelEventArgs e) { if (closing || Host.Exiting || Host.SessionEnding) { Flush(); return; } try { Host.Log("便签窗口收到关闭请求：number=" + Note.Number); } catch { } e.Cancel = true; Flush(); Host.CloseNotes(Note); }
         private void DropFiles(object sender, DragEventArgs e)
         {
             if (Note.Locked) return; if (e.Data.GetDataPresent(DataFormats.FileDrop)) { var files = (string[])e.Data.GetData(DataFormats.FileDrop); if (files.Length == 1 && Host.IsImage(files[0]) && (Note.Kind == NoteKind.Image || string.IsNullOrWhiteSpace(TextEditor.PlainText))) { Host.LoadImage(Note, files[0]); ReloadContent(); } else if (TextEditor != null) foreach (var file in files) { TextEditor.InsertText(((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? file : new Uri(file).AbsoluteUri) + "\n"); } e.Handled = true; }

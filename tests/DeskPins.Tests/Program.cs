@@ -1228,6 +1228,31 @@ namespace DeskPins.Tests
             host.Library.Delete(switchA); host.Library.Delete(switchB);
             SelectCategory(categories, 8); manager.Refresh();
             Ui.LoadLanguage("en-US"); var englishManager = new ManagerWindow(host); Layout(englishManager, 900, 520, "manager-en"); var englishRailCaptions = Field<System.Windows.Controls.ListBox>(englishManager, "categories").Items.Cast<System.Windows.Controls.ListBoxItem>().Select(i => ((System.Windows.Controls.StackPanel)i.Content).Children.OfType<System.Windows.Controls.TextBlock>().Last()).ToArray(); Check(englishRailCaptions.Any(t => t.Text == "Search results"), "manager icon rail localizes captions"); var attachmentCaption = englishRailCaptions.Single(t => t.Text == "Attachments"); var attachmentMeasure = new System.Windows.Media.FormattedText(attachmentCaption.Text, System.Globalization.CultureInfo.GetCultureInfo("en-US"), FlowDirection.LeftToRight, new System.Windows.Media.Typeface("Segoe UI"), attachmentCaption.FontSize, System.Windows.Media.Brushes.Black, 1.0); Check(attachmentCaption.ActualWidth + .5 >= attachmentMeasure.WidthIncludingTrailingWhitespace, "manager icon rail fits long English labels (actual " + attachmentCaption.ActualWidth + ", needed " + attachmentMeasure.WidthIncludingTrailingWhitespace + ")"); englishManager.Close(); Ui.LoadLanguage("zh-CN");
+            var sessionNote = host.Library.Create(); sessionNote.PlainText = "session ending"; sessionNote.Body = new byte[0]; host.Library.Save(sessionNote); host.Sync();
+            var sessionWindow = host.Windows[sessionNote.Id];
+            host.BeginSessionEnding();
+            Check(host.SessionEnding, "session ending flag is set");
+            sessionWindow.Close();
+            host.Windows.Remove(sessionNote.Id);
+            Check(sessionNote.State == NoteState.Desktop, "window close during session ending keeps the note on the desktop");
+            host.CancelSessionEnding();
+            Check(!host.SessionEnding, "cancelled session ending clears the flag");
+            var messageNote = host.Library.Create(); messageNote.PlainText = "session message"; messageNote.Body = new byte[0]; host.Library.Save(messageNote); host.Sync();
+            var messageWindow = host.Windows[messageNote.Id]; messageWindow.Show(); var messageHandle = new WindowInteropHelper(messageWindow).Handle;
+            SendMessage(messageHandle, 0x0011, IntPtr.Zero, IntPtr.Zero);
+            Check(host.SessionEnding, "WM_QUERYENDSESSION marks session ending");
+            messageWindow.Close(); host.Windows.Remove(messageNote.Id);
+            Check(messageNote.State == NoteState.Desktop, "window close after WM_QUERYENDSESSION keeps the note on the desktop");
+            var cancelNote = host.Library.Create(); cancelNote.PlainText = "cancel ending"; cancelNote.Body = new byte[0]; host.Library.Save(cancelNote); host.Sync();
+            var cancelWindow = host.Windows[cancelNote.Id]; cancelWindow.Show();
+            host.BeginSessionEnding();
+            SendMessage(new WindowInteropHelper(cancelWindow).Handle, 0x0016, IntPtr.Zero, IntPtr.Zero);
+            Check(!host.SessionEnding, "WM_ENDSESSION without an ending session clears the flag");
+            cancelWindow.Close(); host.Windows.Remove(cancelNote.Id);
+            var userCloseNote = host.Library.Create(); userCloseNote.PlainText = "user close"; userCloseNote.Body = new byte[0]; host.Library.Save(userCloseNote); host.Library.Catalog.Settings.ConfirmClose = false; host.Sync();
+            host.Selected.Clear();
+            host.Windows[userCloseNote.Id].Close();
+            Check(userCloseNote.State == NoteState.Closed, "window close outside session ending still closes the note");
             reminder.Close(); configuration.Close(); attachment.Close();
         }
     }

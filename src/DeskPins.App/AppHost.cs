@@ -58,6 +58,8 @@ namespace DeskPins.App
         private readonly List<string> focusOrder = new List<string>();
         private readonly DispatcherTimer attachmentDebounce;
         public bool Exiting { get; private set; }
+        // 系统注销 / 关机期间窗口的关闭请求只保存数据，不能当成用户关闭便签；退出或会话结束后恢复为 false。
+        public bool SessionEnding { get; private set; }
         public bool StorageFailed { get { return storageFailed; } }
         public string SoloId { get { return solo; } }
         public string DataDirectory { get { return Path.GetFullPath(Path.GetDirectoryName(Library.Repository.FilePath)); } }
@@ -97,6 +99,9 @@ namespace DeskPins.App
         public void Start() { startupRestoring = true; var s = Library.Catalog.Settings; hidden = s.StartHidden; UpdateAttachments(); if (Library.Notes.Count == 0) { if (s.StartHidden) Library.Create(); else New(); } Sync(); Library.Tick(DateTime.UtcNow); }
         private IntPtr Messages(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
+            // 隐藏的 HwndSource 也是顶层窗口，会收到会话结束广播；先于各便签窗口标记，避免窗口关闭被误判为用户关闭便签。
+            if (msg == 0x0011) { BeginSessionEnding(); return IntPtr.Zero; }
+            if (msg == 0x0016) { if (w.ToInt64() != 0) { BeginSessionEnding(); Application.Current.Dispatcher.BeginInvoke(new Action(() => { try { Exit(); } catch (Exception ex) { Log(ex.Message); } }), DispatcherPriority.Send); } else CancelSessionEnding(); return IntPtr.Zero; }
             if (ControlMessage != 0 && msg == (int)ControlMessage && l.ToInt64() == ControlMagic)
             {
                 if (w.ToInt32() == ControlToggleManage) ToggleManage();
@@ -108,6 +113,14 @@ namespace DeskPins.App
             return IntPtr.Zero;
         }
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] public struct CopyData { public IntPtr Tag; public int Size; public IntPtr Data; }
+        // 会话结束前同步落盘；窗口随后由系统关闭或异步 Exit 关闭时，ClosingWindow 不再调用 CloseNotes。
+        public void BeginSessionEnding()
+        {
+            if (SessionEnding || Exiting) return;
+            SessionEnding = true;
+            try { FlushAll(); Library.SaveCatalog(); } catch (Exception ex) { Log(ex.Message); }
+        }
+        public void CancelSessionEnding() { SessionEnding = false; }
         public void QueueSync() { if (syncPending || Exiting) return; syncPending = true; Application.Current.Dispatcher.BeginInvoke(new Action(() => { syncPending = false; Sync(); if (!testMode) Schedule(); }), DispatcherPriority.Background); }
         public void Sync()
         {

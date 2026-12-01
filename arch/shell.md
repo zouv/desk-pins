@@ -6,7 +6,7 @@
 
 | 任务 | 入口 |
 |---|---|
-| 启动 / 单实例 / 命令行 | Program.Main、ApiService.Identity / Client |
+| 启动 / 单实例 / 命令行 | Program.Main、ApiService.Identity / Client、AppHost.BeginSessionEnding / CancelSessionEnding |
 | 新建 / 显隐 / 托盘 | AppHost.Start / New / Sync / ToggleAll / ShowAllNotes / BuildTray / BuildTrayMenu / SetHidden / ToggleManage |
 | 外部工具切换管理器 | AppHost.Messages（DeskPins.Control）、ToggleManage |
 | 定时 / 休眠恢复 | NoteLibrary.Tick / NextDue、RepeatSchedule.Next、AppHost.Schedule / Tick |
@@ -16,6 +16,7 @@
 ## 3. 重点链路
 
 - 计时器按最近到期时间唤醒，不做秒级常驻轮询；系统恢复事件重新计算错过的提醒。附着使用 WinEvent hook 与 180 ms 合并。
+- 系统注销 / 关机：AppHost 的隐藏 HwndSource 与每个 NoteWindow 都监听 `WM_QUERYENDSESSION` / `WM_ENDSESSION`；查询阶段只置 `SessionEnding` 并 FlushAll + SaveCatalog，确认结束阶段在 Dispatcher 上 Exit，取消阶段清除标志。会话结束期间的窗口 Closing 只保存，不调用 CloseNotes。
 - AppHost.ToggleAll / ShowAllNotes 共用 visibilityChanging 重入保护。隐藏关闭活动便签时，下一张便签的 Activated 不会借 ClickMakesVisible 撤销本次隐藏。
 - 全局隐藏时，`Sync` 把符合显示条件的 `NoteWindow` 移入 `hiddenWindows` 缓存并 `Hide()`，复显时移回 `Windows` 直接 `Show()`；`Windows` 仍只包含当前可见窗口。状态变化 / 删除由 `Sync` 清理缓存，语言切换、恢复备份和退出需同时处理缓存。
 
@@ -28,6 +29,7 @@
 ## 7. 易踩的坑 / 设计取舍
 
 - 不把历史便签全部创建为窗口，仅为需要显示的便签创建界面。
+- 不能把窗口 Closing 一律当成用户关闭便签：Windows 注销 / 关机、强制结束和外部关闭都会让窗口收到 Closing；会话结束必须先置 `SessionEnding`，否则会把有窗口的桌面便签批量移入 Closed（「已关闭」）。用户主动关闭（× / 菜单 / Alt+F4）仍走 CloseNotes。
 - 不在 UI 线程播放完整唤醒声音；网络 I/O 异步，保存与短事务在 UI 线程串行执行。
 - 托盘不再承载导入 / 备份 / 恢复 / 救回；这些操作只在设置-数据页，避免两套入口行为漂移。BuildTrayMenu 独立构造、不显示图标，供 testMode 回归；菜单只能向 ShortcutFor 查询 DefaultShortcuts 已登记动作，截屏无快捷键不查询，新建提示读取 GlobalNewKey。
 - 批量显隐必须覆盖整个 Sync / 窗口关闭过程，而不是只保护显示方向：活动便签关闭会同步激活下一张，ClickMakesVisible 的 Activated → ShowAllNotes 会抵消首次隐藏；ToggleAll / ShowAllNotes 共用 visibilityChanging，不能在 Activated 里另加延时绕过。
