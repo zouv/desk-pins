@@ -1,16 +1,23 @@
-# DeskPins · 桌钉
+<div align="center">
+  <img src="assets/icons/DeskPins.svg" alt="DeskPins" width="96" height="96">
+  <h1>DeskPins · 桌钉</h1>
+  <p>轻量、免安装的 Windows 桌面便签<br>复刻 Stickies 的熟悉工作流，并为定制与扩展而设计。</p>
+  <p>
+    <a href="https://github.com/zouv/desk-pins/releases/latest"><img src="https://img.shields.io/github/v/release/zouv/desk-pins?label=release&sort=semver" alt="Release"></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?logo=windows&logoColor=white" alt="Platform">
+    <img src="https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?logo=dotnet&logoColor=white" alt=".NET Framework 4.8">
+    <img src="https://img.shields.io/badge/C%23-WPF-239120?logo=csharp&logoColor=white" alt="C# / WPF">
+    <img src="https://img.shields.io/badge/status-development-orange" alt="Status: development">
+    <a href="#许可证"><img src="https://img.shields.io/badge/license-not%20chosen-lightgrey" alt="License: not chosen"></a>
+  </p>
+</div>
 
-> 轻量、免安装的 Windows 桌面便签 —— 复刻 Stickies 的熟悉工作流，并为定制与扩展而设计。
-
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?logo=windows&logoColor=white)](#快速开始)
-[![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?logo=dotnet&logoColor=white)](#开发)
-[![Release](https://img.shields.io/github/v/release/zouv/desk-pins?label=release&sort=semver)](https://github.com/zouv/desk-pins/releases)
-[![Status](https://img.shields.io/badge/status-development-orange)](#当前状态)
+---
 
 **DeskPins（桌钉）** 是一款面向 Windows 10 / 11 x64 的独立桌面便签应用，使用 C# / WPF / .NET Framework 4.8 构建。它以 Zhorn Stickies 10.2a 官方帮助文档为功能参考，独立实现富文本、图片、提醒、堆叠、加密、备份与本地 API，重点关注启动速度、常驻占用和可靠保存。
 
 > [!NOTE]
-> 当前为开发版 **0.7.5**，核心工作流已可用；完整复刻与真实桌面视觉验收仍在进行中。这是开发版软件，升级或迁移前请先备份数据。
+> 当前为开发版 **0.7.6**，核心工作流已可用；完整复刻与真实桌面视觉验收仍在进行中。这是开发版软件，升级或迁移前请先备份数据。
 
 ## 目录
 
@@ -28,7 +35,7 @@
 
 ## 当前状态
 
-DeskPins 目前处于 **0.7.5 开发版**：独立便签、托盘、富文本 / 图片编辑、Markdown、收藏与加密、提醒、附着、备份、网络 / 邮件发送与扩展接口均已有可构建实现。完整复刻仍在进行，真实桌面视觉验收、原版文件与外部互通验证尚未完成；功能完成度与验证证据见 [功能对照](docs/03-功能对照.md)，计划见 [路线图](ROADMAP.md)。
+DeskPins 目前处于 **0.7.6 开发版**：独立便签、托盘、富文本 / 图片编辑、Markdown、收藏与加密、提醒、附着、备份、网络 / 邮件发送与扩展接口均已有可构建实现。完整复刻仍在进行，真实桌面视觉验收、原版文件与外部互通验证尚未完成；功能完成度与验证证据见 [功能对照](docs/03-功能对照.md)，计划见 [路线图](ROADMAP.md)。
 
 最新安装包见 [Releases](https://github.com/zouv/desk-pins/releases/latest)。
 
@@ -62,7 +69,7 @@ DeskPins 目前处于 **0.7.5 开发版**：独立便签、托盘、富文本 / 
 需要校验下载文件时，可对照 Release 中的 `SHA256SUMS.txt` 检查压缩包 SHA256：
 
 ```powershell
-Get-FileHash .\DeskPins_0.7.5_x64-unpack.zip -Algorithm SHA256
+Get-FileHash .\DeskPins_0.7.6_x64-unpack.zip -Algorithm SHA256
 ```
 
 > 不要与原版 Stickies 共享数据库；升级或迁移前请先备份当前数据。
