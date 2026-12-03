@@ -23,15 +23,15 @@ namespace DeskPins.App
             {"paste", "粘贴"}, {"copy", "复制"}, {"cut", "剪切"}, {"cycle", "切换到下一张便签"}, {"cycle-back", "切换到上一张便签"},
             {"new", "新建便签"}, {"new-color", "新建并沿用当前颜色"}, {"close", "关闭便签（可恢复）"}, {"delete", "永久删除便签"},
             {"top", "切换置顶"}, {"title", "修改标题"}, {"lock", "锁定内容"}, {"roll", "卷起 / 展开"}, {"alarm", "设置闹钟"},
-            {"sleep", "发送到休眠"}, {"repeat", "设置重复提醒"}, {"tomorrow", "明天唤醒"}, {"manage", "管理便签"}, {"settings", "应用设置"}, {"friends", "联系人"},
+            {"sleep", "发送到休眠"}, {"repeat", "设置重复提醒"}, {"tomorrow", "明天唤醒"}, {"manage", "管理便签"}, {"settings", "应用设置"},
             {"save", "另存为"}, {"save-all", "立即保存全部便签"}, {"print", "打印"}, {"find", "查找文本"}, {"find-next", "查找下一个"},
             {"paste-plain", "粘贴纯文本"}, {"copy-plain", "复制纯文本"}, {"convert-image", "将空便签转换为图片"},
             {"bold", "粗体"}, {"italic", "斜体"}, {"underline", "下划线"}, {"strike", "删除线"}, {"bullets", "项目符号"},
             {"checkbox", "插入复选框"}, {"link", "插入链接"}, {"date", "插入日期时间"}, {"rule", "插入水平线"},
             {"undo", "撤销"}, {"redo", "重做"}, {"size", "设置便签尺寸"}, {"width", "根据文本调整右侧宽度"}, {"skin", "设置皮肤"},
-            {"transfer", "发送到传输文件"}, {"source", "编辑发送来源"}, {"log", "查看活动日志"}, {"add-friend", "从便签添加联系人"},
-            {"send-many", "发送给多个联系人"}, {"reply", "回复发送者"}, {"reply-secret", "以秘密便签回复"}, {"quote", "引用全部文本"},
-            {"width-left", "根据文本调整左侧宽度"}, {"sync-friends", "同步联系人列表"}, {"edit-friends", "编辑联系人来源"},
+            {"transfer", "发送到传输文件"}, {"source", "编辑发送来源"}, {"log", "查看活动日志"},
+            {"send-many", "发送到…"}, {"reply", "回复发送者"}, {"reply-secret", "以秘密便签回复"}, {"quote", "引用全部文本"},
+            {"width-left", "根据文本调整左侧宽度"},
             {"format-copy", "复制格式"}, {"format-paste", "粘贴格式"}, {"skin-reset", "恢复默认皮肤"}
         };
         private readonly AppHost host;
@@ -541,7 +541,6 @@ namespace DeskPins.App
             SwitchRow(grid, "启用 TCP 发送 / 接收", settings.Networking, v => settings.Networking = v);
             NumberControl(grid, "NetworkPort", "监听端口", settings.NetworkPort, v => settings.NetworkPort = v, 1, 65535);
             SwitchRow(grid, "使用 DNS 识别发送者", settings.UseDns, v => settings.UseDns = v);
-            AddRow(grid, "联系人列表来源（文件或 HTTP URL）", TextControl("FriendsServer"));
             AddHintRow(grid, "监听只在启用后启动。支持 Stickies #sticky 文本 / RTF / 图片传输格式。");
             panel.Children.Add(grid);
         }
@@ -629,7 +628,7 @@ namespace DeskPins.App
             if (new[] { "bold", "italic", "underline", "strike", "bullets", "checkbox", "link", "date", "rule", "format-copy", "format-paste" }.Contains(action)) return "文本格式";
             if (new[] { "paste", "copy", "cut", "paste-plain", "copy-plain", "find", "find-next", "undo", "redo", "quote" }.Contains(action)) return "编辑与查找";
             if (new[] { "alarm", "sleep", "repeat", "tomorrow" }.Contains(action)) return "提醒与休眠";
-            if (new[] { "transfer", "source", "add-friend", "send-many", "reply", "reply-secret", "sync-friends", "edit-friends", "friends" }.Contains(action)) return "联系人与发送";
+            if (new[] { "transfer", "source", "send-many", "reply", "reply-secret" }.Contains(action)) return "发送与来源";
             if (new[] { "size", "width", "width-left", "skin", "skin-reset", "top", "roll", "cycle", "cycle-back" }.Contains(action)) return "窗口与外观";
             return "便签与应用";
         }
@@ -1005,7 +1004,6 @@ namespace DeskPins.App
             RegisterNumber("NetworkPort", "监听端口", 5, settings.NetworkPort, v => settings.NetworkPort = v, 1, 65535);
             RegisterNumber("SmtpPort", "端口", 6, settings.SmtpPort, v => settings.SmtpPort = v, 1, 65535);
             RegisterText("TransferFile", "传输文件", 0, settings.TransferFile, v => settings.TransferFile = v);
-            RegisterText("FriendsServer", "联系人列表来源（文件或 HTTP URL）", 5, settings.FriendsServer, v => settings.FriendsServer = v);
             RegisterText("SmtpHost", "SMTP 服务器", 6, settings.SmtpHost, v => settings.SmtpHost = v);
             RegisterText("SmtpUser", "用户名", 6, settings.SmtpUser, v => settings.SmtpUser = v);
             RegisterText("SmtpFrom", "发件人地址", 6, settings.SmtpFrom, v => settings.SmtpFrom = v);

@@ -84,7 +84,6 @@ namespace DeskPins.App
             public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
             {
                 var folder = value as Folder; if (folder != null) return folder.Name;
-                var friend = value as Friend; if (friend != null) return friend.Name;
                 var tag = value as Tag; if (tag != null) return tag.Name;
                 return value == null ? "" : value.ToString();
             }

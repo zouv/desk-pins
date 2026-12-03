@@ -19,7 +19,7 @@ namespace DeskPins.Core
             db.Execute("CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, metadata TEXT NOT NULL, body BLOB, plain TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS catalog(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS transfer_receipts(id TEXT PRIMARY KEY); PRAGMA user_version=1;");
         }
         public List<Note> LoadMetadata() { return db.Query("SELECT metadata FROM notes ORDER BY rowid;").Select(r => Json.Read<Note>((string)r[0])).ToList(); }
-        public Catalog LoadCatalog() { var rows = db.Query("SELECT payload FROM catalog WHERE id=1;"); var c = rows.Count == 0 ? new Catalog() : Json.Read<Catalog>((string)rows[0][0]); c.Normalize(); return c; }
+        public Catalog LoadCatalog() { var rows = db.Query("SELECT payload FROM catalog WHERE id=1;"); var c = rows.Count == 0 ? new Catalog() : Json.Read<Catalog>((string)rows[0][0]); c.Normalize(); if (rows.Count > 0 && ((string)rows[0][0]).IndexOf("\"Friends\"", StringComparison.Ordinal) >= 0) SaveCatalog(c); return c; }
         public void LoadContent(Note n)
         {
             if (n.Body != null) return;

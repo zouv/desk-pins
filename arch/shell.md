@@ -32,6 +32,7 @@
 - 不能把窗口 Closing 一律当成用户关闭便签：Windows 注销 / 关机、强制结束和外部关闭都会让窗口收到 Closing；会话结束必须先置 `SessionEnding`，否则会把有窗口的桌面便签批量移入 Closed（「已关闭」）。用户主动关闭（× / 菜单 / Alt+F4）仍走 CloseNotes。
 - 不在 UI 线程播放完整唤醒声音；网络 I/O 异步，保存与短事务在 UI 线程串行执行。
 - 托盘不再承载导入 / 备份 / 恢复 / 救回；这些操作只在设置-数据页，避免两套入口行为漂移。BuildTrayMenu 独立构造、不显示图标，供 testMode 回归；菜单只能向 ShortcutFor 查询 DefaultShortcuts 已登记动作，截屏无快捷键不查询，新建提示读取 GlobalNewKey。
+- WinForms `ContextMenuStrip` 的 Click 在菜单消息循环内执行；不要在回调里直接 `ShowDialog` / 打开 WPF 模态窗口，否则菜单循环与 WPF 模态循环互锁，点击「从屏幕截取新建…」会表现为整个应用卡住。统一用 `Application.Current.Dispatcher.BeginInvoke` 把动作排到菜单关闭后执行。
 - 批量显隐必须覆盖整个 Sync / 窗口关闭过程，而不是只保护显示方向：活动便签关闭会同步激活下一张，ClickMakesVisible 的 Activated → ShowAllNotes 会抵消首次隐藏；ToggleAll / ShowAllNotes 共用 visibilityChanging，不能在 Activated 里另加延时绕过。
 - 外部快捷键工具（AutoHotkey）只向隐藏控制窗口投递切换消息，不启动第二进程、不复制开关逻辑；AHK 只在 `WinExist("DeskPinsMain ...")` 成功时发送，应用未运行即忽略。`Native.ActivateWindow` 统一处理最小化恢复与前台，调用方先 `AllowSetForegroundWindow` 可避免前台锁；权限不一致时 UIPI 会拦截窗口消息，需同权限运行。
 - 全局隐藏缓存 `NoteWindow` 是用隐藏期间的内存换复显速度；不要把这些窗口放回 `Windows`，否则选择、前置、计数和测试会把隐藏便签当成可见窗口。缓存只覆盖“仅因全局 hidden 而不可见”的窗口，关闭 / 存储 / 单便签 / 附着 / 堆叠导致的不可见仍走原有销毁路径。

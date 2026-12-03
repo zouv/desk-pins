@@ -106,6 +106,17 @@ namespace DeskPins.Tests
                 Check(lib.Notes.Values.Select(n => n.Number).OrderBy(n => n).SequenceEqual(Enumerable.Range(1, legacyCount)), "legacy notes without numbers are renumbered from 1");
                 Check(lib.Create().Number == legacyCount + 1, "legacy renumbering continues the sequence");
             }
+            string legacyCatalog = Json.Text(new Catalog());
+            legacyCatalog = legacyCatalog.Substring(0, legacyCatalog.Length - 1) + ",\"Friends\":[{\"Id\":\"legacy\",\"Name\":\"旧联系人\",\"Address\":\"127.0.0.1\",\"Email\":\"legacy@example.com\",\"Group\":\"\",\"Favorite\":1,\"Separator\":false}]}";
+            var loadedLegacy = Json.Read<Catalog>(legacyCatalog);
+            Check(loadedLegacy != null && typeof(Catalog).GetProperty("Friends") == null, "legacy contact list is ignored after removal");
+            string legacyFile = Path.Combine(dir, "legacy-catalog.db");
+            using (var repo = new NoteRepository(legacyFile))
+            {
+                using (var db = new Sqlite(legacyFile)) db.Run("INSERT OR REPLACE INTO catalog(id,payload) VALUES(1,?);", legacyCatalog);
+                repo.LoadCatalog();
+                using (var db = new Sqlite(legacyFile)) Check(!((string)db.Query("SELECT payload FROM catalog WHERE id=1;")[0][0]).Contains("Friends"), "legacy contact list is purged from the catalog on load");
+            }
             string foreign = Path.Combine(dir, "foreign.db"); using (var db = new Sqlite(foreign)) db.Execute("CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES('keep');"); var original = File.ReadAllBytes(foreign); Throws(() => { using (var repo = new NoteRepository(foreign)) { } }, "foreign database rejected"); Check(File.ReadAllBytes(foreign).SequenceEqual(original), "foreign database remains unchanged");
         }
         private static void OriginalImport(string dir)
@@ -617,8 +628,10 @@ namespace DeskPins.Tests
                 using (var trayMenu = host.BuildTrayMenu())
                 {
                     var trayItems = trayMenu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().ToArray();
-                    Check(trayItems.Length == 11 && trayItems.Any(i => i.Text == Ui.Text("从屏幕截取新建…")), "tray menu builds without showing a notification icon " + language);
-                    Check(trayItems.Single(i => i.Text == Ui.Text("从屏幕截取新建…")).ShortcutKeyDisplayString == "", "screen capture does not advertise an unsupported shortcut " + language);
+                    var createItems = trayItems.Single(i => i.Text == Ui.Text("新建")).DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>().ToArray();
+                    Check(trayItems.Length == 8 && createItems.Length == 3 && createItems.Any(i => i.Text == Ui.Text("从屏幕截取新建…")), "tray menu groups creation actions " + language);
+                    Check(trayMenu.ShowItemToolTips && createItems.Single(i => i.Text == Ui.Text("从屏幕截取新建…")).ToolTipText == Ui.Text("框选屏幕区域并创建图片便签（Esc 取消）"), "tray menu explains screen capture " + language);
+                    Check(createItems.Single(i => i.Text == Ui.Text("从屏幕截取新建…")).ShortcutKeyDisplayString == "", "screen capture does not advertise an unsupported shortcut " + language);
                     Check(trayItems.Single(i => i.Text == Ui.Text("新建便签")).ShortcutKeyDisplayString == host.Library.Catalog.Settings.GlobalNewKey, "tray new note displays configured global shortcut " + language);
                 }
             }
@@ -1128,7 +1141,7 @@ namespace DeskPins.Tests
             typeof(SettingsWindow).GetMethod("ReloadDraft", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(reloadConfiguration, null);
             Check(Descendants((DependencyObject)reloadConfiguration.Content).OfType<System.Windows.Controls.ListBox>().Single().Items.Count == 9 && Field<string>(reloadConfiguration, "statusMessage").Contains("missing-language"), "restore rebuilds controls even when the saved language cannot load");
             host.Library.Catalog.Settings.Language = restoredLanguage; Ui.LoadLanguage(restoredLanguage); reloadConfiguration.Close();
-            foreach (var kind in new[] { "folders", "friends", "tags" }) { var collection = new CollectionsWindow(host, kind); Layout(collection, 444, 280, "collection-" + kind); Check(Descendants((DependencyObject)collection.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "关闭").IsCancel, "collection keyboard close " + kind); collection.Close(); }
+            foreach (var kind in new[] { "folders", "tags" }) { var collection = new CollectionsWindow(host, kind); Layout(collection, 444, 280, "collection-" + kind); Check(Descendants((DependencyObject)collection.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "关闭").IsCancel, "collection keyboard close " + kind); collection.Close(); }
             var attachment = new AttachWindow(host, note); Descendants((DependencyObject)attachment.Content).OfType<System.Windows.Controls.ListBox>().Single().ItemsSource = new[] { new WindowInfo { Title = "Sample document — Editor", Class = "SampleEditor" } }; Layout(attachment, 524, 360, "attachment"); Check(Descendants((DependencyObject)attachment.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "确定").IsDefault, "attachment supports Enter confirm");
             var calendarHost = Field<System.Windows.Controls.Border>(manager, "calendarHost"); for (int category = 0; category <= 10; category++) { SelectCategory(categories, category); Layout(manager, 900, 520, "manager-category-" + category); Check(category == 0 ? homeView.ActualWidth >= 500 : notes.ActualWidth >= 200 && preview.ActualWidth >= 200, "minimum manager layout in category " + category); if (category == 1) { UiTheme.ApplyThinScrollBars(manager); manager.UpdateLayout(); var bar = VisualDescendants((DependencyObject)notes).OfType<System.Windows.Controls.Primitives.ScrollBar>().FirstOrDefault(b => b.Orientation == System.Windows.Controls.Orientation.Vertical); Check(bar != null && Math.Abs(bar.ActualWidth - 6) < .1, "manager list scrollbar renders at 6px"); } if (category == 6) { Check(notes.ActualHeight >= 120, "calendar keeps a usable note list at minimum size"); Check(calendarHost.ActualHeight <= 240, "compact calendar leaves room for the note list"); var lastDay = Descendants(calendarHost).OfType<System.Windows.Controls.Button>().Where(b => b.Tag is DateTime).OrderBy(b => (DateTime)b.Tag).Last(); Check(lastDay.TranslatePoint(new Point(0, lastDay.ActualHeight), calendarHost).Y <= calendarHost.ActualHeight + .5, "calendar shows the complete month without clipping"); } }
             var noteWindow = host.Windows.Values.First(w => w.TextEditor != null); noteWindow.Note.Scrollbar = true; noteWindow.ApplyModel(); new System.Windows.Documents.TextRange(noteWindow.TextEditor.Document.ContentStart, noteWindow.TextEditor.Document.ContentEnd).Text = string.Join("\n", Enumerable.Repeat("Scrollable note text", 40)); Layout(noteWindow, 180, 120, "note-text"); Check(noteWindow.TextEditor.ActualHeight > 50, "text note keeps editable body below title"); UiTheme.ApplyThinScrollBars(noteWindow); noteWindow.UpdateLayout(); var textBar = VisualDescendants((DependencyObject)noteWindow.Content).OfType<System.Windows.Controls.Primitives.ScrollBar>().FirstOrDefault(b => b.Orientation == System.Windows.Controls.Orientation.Vertical); Check(textBar != null && Math.Abs(textBar.ActualWidth - 6) < .1, "text note scrollbar renders at 6px"); noteWindow.ToggleRoll(); Layout(noteWindow, 260, 24, "note-rolled"); noteWindow.ToggleRoll();

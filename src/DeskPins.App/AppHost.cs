@@ -73,18 +73,18 @@ namespace DeskPins.App
         public static readonly Dictionary<string, string> DefaultShortcuts = new Dictionary<string, string>
         {
             {"paste","Ctrl+V"},{"copy","Ctrl+C"},{"cut","Ctrl+X"},{"cycle","Ctrl+Tab"},{"cycle-back","Ctrl+Shift+Tab"},{"new","Ctrl+N"},{"new-color","Ctrl+Shift+N"},{"close","Ctrl+D"},{"delete","Ctrl+Shift+D"},{"top","Ctrl+T"},{"title","Ctrl+Shift+T"},{"lock","Ctrl+Shift+L"},{"roll","Alt+R"},
-            {"alarm","Ctrl+Shift+A"},{"sleep","Ctrl+L"},{"repeat","Ctrl+Shift+O"},{"tomorrow","Ctrl+G"},{"manage","Ctrl+M"},{"settings","Ctrl+O"},{"friends","Ctrl+Shift+F"},
+            {"alarm","Ctrl+Shift+A"},{"sleep","Ctrl+L"},{"repeat","Ctrl+Shift+O"},{"tomorrow","Ctrl+G"},{"manage","Ctrl+M"},{"settings","Ctrl+O"},
             {"save","Ctrl+S"},{"save-all","Ctrl+Shift+S"},{"print","Ctrl+P"},{"find","Ctrl+F"},{"find-next","F3"},{"paste-plain","Ctrl+Shift+V"},{"copy-plain","Ctrl+Shift+C"},
             {"convert-image","Ctrl+Shift+K"},{"bold","Ctrl+B"},{"italic","Ctrl+I"},{"underline","Ctrl+U"},{"strike","Ctrl+H"},{"bullets","Ctrl+Shift+B"},{"checkbox","Alt+C"},{"link","Ctrl+Shift+H"},{"date","Ctrl+K"},{"rule","Ctrl+Enter"},{"undo","Ctrl+Z"},{"redo","Ctrl+Shift+Z"},{"size","Ctrl+Shift+X"},{"width","Ctrl+W"},{"skin","Alt+S"},
-            {"transfer","Ctrl+E"},{"source","Ctrl+Shift+E"},{"log","Ctrl+Shift+G"},{"add-friend","Ctrl+J"},{"send-many","Ctrl+Shift+M"},{"reply","Ctrl+R"},{"reply-secret","Ctrl+Shift+R"},{"quote","Ctrl+Shift+U"},{"width-left","Ctrl+Shift+W"},{"sync-friends","Ctrl+Y"},{"edit-friends","Ctrl+Shift+Y"},{"format-copy","Alt+F"},{"format-paste","Alt+V"},{"skin-reset","Alt+Shift+S"}
+            {"transfer","Ctrl+E"},{"source","Ctrl+Shift+E"},{"log","Ctrl+Shift+G"},{"send-many","Ctrl+Shift+M"},{"reply","Ctrl+R"},{"reply-secret","Ctrl+Shift+R"},{"quote","Ctrl+Shift+U"},{"width-left","Ctrl+Shift+W"},{"format-copy","Alt+F"},{"format-paste","Alt+V"},{"skin-reset","Alt+Shift+S"}
         };
         public static readonly string[] ShortcutOrder =
         {
             "paste", "copy", "cut", "cycle", "cycle-back", "new", "new-color", "close", "delete", "top", "title", "lock", "roll",
-            "alarm", "sleep", "repeat", "tomorrow", "manage", "settings", "friends", "save", "save-all", "print", "find", "find-next",
+            "alarm", "sleep", "repeat", "tomorrow", "manage", "settings", "save", "save-all", "print", "find", "find-next",
             "paste-plain", "copy-plain", "convert-image", "bold", "italic", "underline", "strike", "bullets", "checkbox", "link", "date",
-            "rule", "undo", "redo", "size", "width", "skin", "transfer", "source", "log", "add-friend", "send-many", "reply",
-            "reply-secret", "quote", "width-left", "sync-friends", "edit-friends", "format-copy", "format-paste", "skin-reset"
+            "rule", "undo", "redo", "size", "width", "skin", "transfer", "source", "log", "send-many", "reply",
+            "reply-secret", "quote", "width-left", "format-copy", "format-paste", "skin-reset"
         };
         public AppHost(string dataDirectory, bool testMode = false)
         {
@@ -328,7 +328,6 @@ namespace DeskPins.App
             if (!File.Exists(targetDatabase)) { FlushAll(); Library.Repository.Backup(targetDatabase); }
             DataLocation.SetCustom(full, pointerFile);
         }
-        public void Friends() { Collections("friends"); }
         public void Collections(string type) { new CollectionsWindow(this, type).ShowDialog(); }
         public void Tags(Note n) { AssignTags(Targets(n).ToArray()); }
         public void AssignTags(Note[] notes)
@@ -378,7 +377,7 @@ namespace DeskPins.App
             }
             Sync();
         }
-        public void ImportStickies() { var file = Ui.OpenFile("Stickies v10 数据库|*.db"); if (file == null) return; var result = StickiesImporter.Read(file); FlushAll(); Library.Atomic(() => { Library.Catalog.Folders.AddRange(result.Catalog.Folders); Library.Catalog.Stacks.AddRange(result.Catalog.Stacks); Library.Catalog.Friends.AddRange(result.Catalog.Friends); foreach (var n in result.Notes) { if (n.Kind == NoteKind.Text) { var editor = new TextEditor(); editor.Read(n); editor.Write(n); } Library.Add(n); } Library.SaveCatalog(); }); UpdateAttachments(); Sync(); MessageBox.Show(string.Format(Ui.Text("导入 {0} 张便签。"), result.Notes.Count) + (result.EncryptedSkipped > 0 ? " " + string.Format(Ui.Text("原版加密便签 {0} 张未导入，请在原版解密后再导入。"), result.EncryptedSkipped) : ""), "DeskPins"); }
+        public void ImportStickies() { var file = Ui.OpenFile("Stickies v10 数据库|*.db"); if (file == null) return; var result = StickiesImporter.Read(file); FlushAll(); Library.Atomic(() => { Library.Catalog.Folders.AddRange(result.Catalog.Folders); Library.Catalog.Stacks.AddRange(result.Catalog.Stacks); foreach (var n in result.Notes) { if (n.Kind == NoteKind.Text) { var editor = new TextEditor(); editor.Read(n); editor.Write(n); } Library.Add(n); } Library.SaveCatalog(); }); UpdateAttachments(); Sync(); MessageBox.Show(string.Format(Ui.Text("导入 {0} 张便签。"), result.Notes.Count) + (result.EncryptedSkipped > 0 ? " " + string.Format(Ui.Text("原版加密便签 {0} 张未导入，请在原版解密后再导入。"), result.EncryptedSkipped) : ""), "DeskPins"); }
         public void Backup() { FlushAll(); var file = Ui.SaveFile("DeskPins 数据库备份|*.dpbackup", "DeskPins-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".dpbackup"); if (file != null) Library.Repository.Backup(file); }
         public bool Restore(bool merge)
         {
@@ -425,11 +424,11 @@ namespace DeskPins.App
             return backup;
         }
         public void Print(NoteWindow w) { w.Flush(); var d = new PrintDialog(); if (d.ShowDialog() != true) return; if (w.TextEditor != null) { var clone = new FlowDocument(); var range = new TextRange(clone.ContentStart, clone.ContentEnd); using (var stream = new MemoryStream(w.Note.Body)) range.Load(stream, DataFormats.Rtf); clone.PageWidth = d.PrintableAreaWidth; clone.PageHeight = d.PrintableAreaHeight; clone.PagePadding = new Thickness(30); d.PrintDocument(((IDocumentPaginatorSource)clone).DocumentPaginator, "DeskPins"); } else d.PrintVisual(w.ImageEditor, Ui.Text("DeskPins 图片便签")); }
-        public async void Send(Note n, Friend friend)
+        public async void Send(Note n, string address, string email)
         {
-            try { Library.Load(n); if (friend.Address != "") { if (!Library.Catalog.Settings.Networking) throw new InvalidOperationException("请在设置中启用网络功能。"); await Transfer.SendAsync(n, friend.Address, Library.Catalog.Settings.NetworkPort); } else if (friend.Email != "") { if (Library.Catalog.Settings.EmailViaClient) { ComposeMail(n, friend.Email); Log("已打开邮件草稿。"); return; } await SendMail(n, friend.Email); } else throw new InvalidOperationException("联系人没有地址。"); Log("便签发送成功。"); } catch (Exception ex) { Ui.Error(ex); }
+            try { Library.Load(n); if (!string.IsNullOrWhiteSpace(address)) { if (!Library.Catalog.Settings.Networking) throw new InvalidOperationException("请在设置中启用网络功能。"); await Transfer.SendAsync(n, address, Library.Catalog.Settings.NetworkPort); } else if (!string.IsNullOrWhiteSpace(email)) { if (Library.Catalog.Settings.EmailViaClient) { ComposeMail(n, email); Log("已打开邮件草稿。"); return; } await SendMail(n, email); } else throw new InvalidOperationException("收件人没有地址。"); Log("便签发送成功。"); } catch (Exception ex) { Ui.Error(ex); }
         }
-        public void SendCustom(Note n) { var address = Ui.Ask("发送便签", "多个地址用分号分隔（主机:端口或邮箱）"); if (address == null) return; foreach (var item in address.Split(';').Where(s => !string.IsNullOrWhiteSpace(s))) Send(n, new Friend { Address = item.Contains("@") ? "" : item.Trim(), Email = item.Contains("@") ? item.Trim() : "" }); }
+        public void SendCustom(Note n) { var address = Ui.Ask("发送便签", "多个地址用分号分隔（主机:端口或邮箱）"); if (address == null) return; foreach (var item in address.Split(';').Where(s => !string.IsNullOrWhiteSpace(s))) { var target = item.Trim(); Send(n, target.Contains("@") ? "" : target, target.Contains("@") ? target : ""); } }
         private async Task SendMail(Note n, string destination)
         {
             var s = Library.Catalog.Settings; if (!s.EmailEnabled) throw new InvalidOperationException("请在设置中启用 SMTP 发送。");
@@ -437,18 +436,15 @@ namespace DeskPins.App
             { if (s.SmtpUser != "") smtp.Credentials = new NetworkCredential(s.SmtpUser, UnprotectSecret(s.SmtpSecret)); if (n.Body != null && n.Body.Length > 0) message.Attachments.Add(new System.Net.Mail.Attachment(new MemoryStream(n.Body), n.Kind == NoteKind.Image ? "note.png" : "note.rtf")); await smtp.SendMailAsync(message); }
         }
         public void ComposeMail(Note n, string destination) { FlushNote(n); Library.Load(n); var address = new MailAddress(destination).Address; var body = n.PlainText ?? ""; if (body.Length > 30000) throw new InvalidOperationException("邮件客户端草稿正文过长，请使用 SMTP 附件发送。"); var uri = "mailto:" + Uri.EscapeDataString(address) + "?subject=" + Uri.EscapeDataString(n.DisplayTitle) + "&body=" + Uri.EscapeDataString(body); Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
-        public async void SyncFriends() { try { string source = Library.Catalog.Settings.FriendsServer; if (string.IsNullOrWhiteSpace(source)) throw new InvalidOperationException("请配置联系人列表文件或 URL。"); string text; if (source.StartsWith("https://") || source.StartsWith("http://")) { using (var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) }) text = await client.GetStringAsync(source); } else text = File.ReadAllText(source); var friends = Json.Read<List<Friend>>(text); Library.Catalog.Friends = friends; Library.SaveCatalog(); } catch (Exception ex) { Ui.Error(ex); } }
         public string ProtectSecret(string secret) { return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(secret), null, DataProtectionScope.CurrentUser)); }
         private string UnprotectSecret(string secret) { return string.IsNullOrEmpty(secret) ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(secret), null, DataProtectionScope.CurrentUser)); }
         public void PlayAlarm() { StopSound(); if (!Library.Catalog.Settings.AlarmSoundEnabled) return; var path = Library.Catalog.Settings.AlarmSound; if (File.Exists(path)) { sound = new SoundPlayer(path); try { if (Library.Catalog.Settings.AlarmLoop) sound.PlayLooping(); else sound.Play(); } catch (Exception ex) { Log(ex.Message); } } else SystemSounds.Exclamation.Play(); }
         public void StopSound() { if (sound != null) { sound.Stop(); sound.Dispose(); sound = null; } }
         public void PlayWakeSound() { var path = Library.Catalog.Settings.WakeSound; if (File.Exists(path)) Task.Run(() => { try { using (var wake = new SoundPlayer(path)) wake.PlaySync(); } catch (Exception ex) { Log(ex.Message); } }); else if (!testMode) SystemSounds.Asterisk.Play(); }
         public bool IsAttachmentVisible(Note n) { return n.Attachment != null && attachedVisible.Contains(n.Id); }
-        public void EditFriendsSource() { var file = Library.Catalog.Settings.FriendsServer; if (!File.Exists(file)) throw new FileNotFoundException("联系人来源不是本地文件。"); Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); }
         public void OpenLog() { var file = Path.Combine(Path.GetDirectoryName(Library.Repository.FilePath), "deskpins.log"); if (!File.Exists(file)) AtomicFile.Write(file, new byte[0]); Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); }
-        public void AddFriend(Note n) { FlushNote(n); Library.Load(n); var name = Ui.Ask("新联系人", "名称", n.PlainText ?? n.DisplayTitle); if (name == null) return; var address = Ui.Ask("新联系人", "地址", n.Source); if (address == null) return; Library.Catalog.Friends.Add(new Friend { Name = name, Address = address }); Library.SaveCatalog(); Friends(); }
         public void EditSource(Note n) { var source = Ui.Ask("编辑发送者", "地址", n.Source); if (source != null) { n.Source = source; Library.Save(n); } }
-        public void Reply(Note n, bool secret) { FlushNote(n); Library.Load(n); if (string.IsNullOrWhiteSpace(n.Source)) throw new InvalidOperationException("这张便签没有发送者。"); var copy = n.Clone(); copy.Secret = secret || n.Secret; Send(copy, new Friend { Address = n.Source.Contains(":") || n.SourcePort == 0 || n.SourcePort == 52673 ? n.Source : n.Source + ":" + n.SourcePort }); }
+        public void Reply(Note n, bool secret) { FlushNote(n); Library.Load(n); if (string.IsNullOrWhiteSpace(n.Source)) throw new InvalidOperationException("这张便签没有发送者。"); var copy = n.Clone(); copy.Secret = secret || n.Secret; Send(copy, n.Source.Contains(":") || n.SourcePort == 0 || n.SourcePort == 52673 ? n.Source : n.Source + ":" + n.SourcePort, ""); }
         private void Schedule()
         {
             if (disposed || testMode) return; var due = Library.NextDue(); long delay = due.HasValue ? Math.Max(50, (long)(due.Value - DateTime.UtcNow).TotalMilliseconds) : int.MaxValue; delay = Math.Min(int.MaxValue, delay); if (Library.Catalog.Settings.BackupHours > 0) delay = Math.Min(delay, Math.Max(1000, (long)(Library.Catalog.Settings.LastBackupUtc.AddHours(Library.Catalog.Settings.BackupHours) - DateTime.UtcNow).TotalMilliseconds));
@@ -537,7 +533,7 @@ namespace DeskPins.App
         public bool OwnsWindow(IntPtr h) { return h == source.Handle || Windows.Values.Any(w => new WindowInteropHelper(w).Handle == h) || hiddenWindows.Values.Any(w => new WindowInteropHelper(w).Handle == h) || (stackDock != null && new WindowInteropHelper(stackDock).Handle == h) || (manager != null && new WindowInteropHelper(manager).Handle == h) || (settingsWindow != null && new WindowInteropHelper(settingsWindow).Handle == h); }
         private async Task ReceiveLoop(TcpListener current)
         {
-            while (!disposed && listener == current) { TcpClient client; try { client = await current.AcceptTcpClientAsync(); } catch (ObjectDisposedException) { break; } catch (SocketException) { break; } _ = Task.Run(() => { using (client) { try { client.ReceiveTimeout = 5000; var text = Transfer.ReadFrame(client.GetStream()); if (text.StartsWith("#getfriends")) { var data = Transfer.Frame(Json.Text(Library.Catalog.Friends)); client.GetStream().Write(data, 0, data.Length); return; } var n = Transfer.DecodeSticky(text); var sourceAddress = ((IPEndPoint)client.Client.RemoteEndPoint).Address; n.Source = sourceAddress.ToString(); if (Library.Catalog.Settings.UseDns) { try { n.Source = Dns.GetHostEntry(sourceAddress).HostName; } catch (SocketException) { } } Application.Current.Dispatcher.BeginInvoke(new Action(() => { Library.Add(n); BringForward(); })); } catch (Exception ex) { Log(ex.Message); } } }); }
+            while (!disposed && listener == current) { TcpClient client; try { client = await current.AcceptTcpClientAsync(); } catch (ObjectDisposedException) { break; } catch (SocketException) { break; } _ = Task.Run(() => { using (client) { try { client.ReceiveTimeout = 5000; var text = Transfer.ReadFrame(client.GetStream()); var n = Transfer.DecodeSticky(text); var sourceAddress = ((IPEndPoint)client.Client.RemoteEndPoint).Address; n.Source = sourceAddress.ToString(); if (Library.Catalog.Settings.UseDns) { try { n.Source = Dns.GetHostEntry(sourceAddress).HostName; } catch (SocketException) { } } Application.Current.Dispatcher.BeginInvoke(new Action(() => { Library.Add(n); BringForward(); })); } catch (Exception ex) { Log(ex.Message); } } }); }
         }
         public Skin GetSkin(string file) { if (string.IsNullOrWhiteSpace(file)) file = Library.Catalog.Settings.SkinPath; if (string.IsNullOrWhiteSpace(file)) return null; Skin skin; if (skins.TryGetValue(file, out skin)) return skin; try { skin = Json.Read<Skin>(File.ReadAllText(file)); skins[file] = skin; return skin; } catch (Exception ex) { Log(ex.Message); return null; } }
         public void ValidateSkin(string file) { var skin = Json.Read<Skin>(File.ReadAllText(file)); new BrushConverter().ConvertFromString(skin.TitleColor); new BrushConverter().ConvertFromString(skin.TitleTextColor); new BrushConverter().ConvertFromString(skin.BorderColor); skins[file] = skin; }
@@ -549,12 +545,40 @@ namespace DeskPins.App
         }
         public System.Windows.Forms.ContextMenuStrip BuildTrayMenu()
         {
-            var menu = new System.Windows.Forms.ContextMenuStrip();
-            Action<string, Action, string> add = (text, action, shortcut) => { var item = new System.Windows.Forms.ToolStripMenuItem(Ui.Text(text)) { ShortcutKeyDisplayString = shortcut }; menu.Items.Add(item); item.Click += (s, e) => { try { action(); } catch (Exception ex) { Ui.Error(ex); } }; };
-            add("新建便签", () => New(), Library.Catalog.Settings.GlobalNewKey); add("从剪贴板新建", () => New(null, true), ""); add("新建图片便签", () => New(NoteKind.Image), ""); add("从屏幕截取新建…", Capture, "");
-            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator()); add("显示 / 隐藏全部", ToggleAll, Library.Catalog.Settings.GlobalToggleKey); add("前置所有便签", BringForward, ""); add("管理便签…", Manage, Library.Catalog.Settings.GlobalManageKey);
-            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator()); add("联系人…", Friends, ShortcutFor("friends")); add("设置…", Settings, ShortcutFor("settings")); add("关于 DeskPins…", () => new AboutWindow().ShowDialog(), "");
-            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator()); add("退出", Exit, ""); return menu;
+            var menu = new System.Windows.Forms.ContextMenuStrip { ShowItemToolTips = true };
+            // 菜单项的 Click 发生在 WinForms 菜单的消息循环内；直接打开 WPF 模态窗口会和菜单循环互锁，
+            // 表现为点击「从屏幕截取新建…」后整个应用卡住。先把动作排到菜单关闭后的 Dispatcher 队列。
+            System.Windows.Forms.ToolStripMenuItem CreateItem(string text, Action action, string shortcut, string tooltip)
+            {
+                var item = new System.Windows.Forms.ToolStripMenuItem(Ui.Text(text)) { ShortcutKeyDisplayString = shortcut, ToolTipText = Ui.Text(tooltip) };
+                item.Click += (s, e) =>
+                {
+                    Action invoke = () => { try { action(); } catch (Exception ex) { Ui.Error(ex); } };
+                    try
+                    {
+                        var app = Application.Current;
+                        if (app == null) invoke(); else app.Dispatcher.BeginInvoke(invoke, DispatcherPriority.Background);
+                    }
+                    catch (Exception ex) { Ui.Error(ex); }
+                };
+                return item;
+            }
+            menu.Items.Add(CreateItem("新建便签", () => New(), Library.Catalog.Settings.GlobalNewKey, "创建一张新便签"));
+            var create = new System.Windows.Forms.ToolStripMenuItem(Ui.Text("新建")) { ToolTipText = Ui.Text("更多新建方式") };
+            create.DropDownItems.Add(CreateItem("从剪贴板新建", () => New(null, true), "", "用剪贴板内容创建便签"));
+            create.DropDownItems.Add(CreateItem("新建图片便签", () => New(NoteKind.Image), "", "创建空白图片便签"));
+            create.DropDownItems.Add(CreateItem("从屏幕截取新建…", Capture, "", "框选屏幕区域并创建图片便签（Esc 取消）"));
+            menu.Items.Add(create);
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+            menu.Items.Add(CreateItem("显示 / 隐藏全部便签", ToggleAll, Library.Catalog.Settings.GlobalToggleKey, "切换所有便签的显示状态"));
+            menu.Items.Add(CreateItem("前置所有便签", BringForward, "", "把所有便签移到最前"));
+            menu.Items.Add(CreateItem("管理便签…", Manage, Library.Catalog.Settings.GlobalManageKey, "打开 Manage notes"));
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+            menu.Items.Add(CreateItem("设置…", Settings, ShortcutFor("settings"), "打开应用设置"));
+            menu.Items.Add(CreateItem("关于 DeskPins…", () => new AboutWindow().ShowDialog(), "", "查看版本与项目信息"));
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+            menu.Items.Add(CreateItem("退出", Exit, "", "保存并退出 DeskPins"));
+            return menu;
         }
         public void Log(string message) { try { lock (logLock) File.AppendAllText(Path.Combine(Path.GetDirectoryName(Library.Repository.FilePath), "deskpins.log"), DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine); } catch (IOException) { } }
         private readonly object logLock = new object();

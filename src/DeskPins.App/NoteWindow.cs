@@ -277,7 +277,6 @@ namespace DeskPins.App
             if (ImageEditor != null && mods == ModifierKeys.Shift && key == Key.S) { Run("image-size"); e.Handled = true; return; }
             if (ImageEditor != null && mods == ModifierKeys.Shift && key == Key.Delete) { ImageEditor.FillSelection(true); e.Handled = true; return; }
             if (ImageEditor != null && mods == ModifierKeys.None) { var tools = new[] { Key.S, Key.P, Key.T, Key.N, Key.E, Key.L, Key.A, Key.R, Key.F, Key.C, Key.D }; int index = Array.IndexOf(tools, key); if (index >= 0) { ImageEditor.Tool = (ImageTool)index; e.Handled = true; } else if (key == Key.Enter) { ImageEditor.Crop(); e.Handled = true; } else if (key == Key.Delete) { ImageEditor.FillSelection(false); e.Handled = true; } else if (key == Key.B) { ImageEditor.AddBorder(); e.Handled = true; } else if (key == Key.G || key == Key.Z || key == Key.J || key == Key.M || key == Key.U) { ImageEditor.Transform(key == Key.G ? "gray" : key == Key.Z ? "blur" : key == Key.J ? "jitter" : key == Key.M ? "mirror" : "flip"); e.Handled = true; } else if (key == Key.Left || key == Key.Right) { ImageEditor.Transform(key == Key.Left ? "left" : "right"); e.Handled = true; } }
-            if ((mods == ModifierKeys.Control || mods == (ModifierKeys.Control | ModifierKeys.Shift)) && key >= Key.D0 && key <= Key.D9) { var f = Host.Library.Catalog.Friends.FirstOrDefault(x => x.Favorite == (key == Key.D0 ? 10 : (int)key - (int)Key.D0)); if (f != null) { Flush(); var target = Note; if ((mods & ModifierKeys.Shift) != 0) { target = Note.Clone(); target.Secret = true; } Host.Send(target, f); e.Handled = true; } }
         }
         private void HandleKeyUp(object sender, KeyEventArgs e)
         {
@@ -304,10 +303,6 @@ namespace DeskPins.App
                     case "title": var name = Ui.Ask("设置标题", "便签标题", Note.Title); if (name != null) { Note.Title = name; Host.Library.Save(Note); ApplyAppearance(); } break;
                     case "manage": Host.Manage(); break;
                     case "settings": Host.Settings(); break;
-                    case "friends": Host.Friends(); break;
-                    case "sync-friends": Host.SyncFriends(); break;
-                    case "edit-friends": Host.EditFriendsSource(); break;
-                    case "add-friend": Host.AddFriend(Note); break;
                     case "send-many": Flush(); Host.SendCustom(Note); break;
                     case "reply": Host.Reply(Note, false); break;
                     case "reply-secret": Host.Reply(Note, true); break;
@@ -390,16 +385,7 @@ namespace DeskPins.App
             foreach (var stack in Host.Library.Catalog.Stacks) { var st = stack; stacks.Items.Add(Ui.Item(st.Name, () => { Note.StackId = st.Id; Host.Library.Save(Note); }, check: Note.StackId == st.Id)); }
             organize.Items.Add(stacks);
             m.Items.Add(organize);
-            var send = Ui.Sub("发送到"); var groups = new System.Collections.Generic.Dictionary<string, MenuItem>();
-            foreach (var friend in Host.Library.Catalog.Friends)
-            {
-                if (friend.Separator) { send.Items.Add(new Separator()); continue; }
-                var f = friend; var target = send;
-                if (!string.IsNullOrWhiteSpace(f.Group)) { if (!groups.TryGetValue(f.Group, out target)) { target = Ui.Sub(f.Group); groups[f.Group] = target; send.Items.Add(target); } }
-                target.Items.Add(Ui.Item(f.Name, () => { Flush(); Host.Send(Note, f); }, enabled: !string.IsNullOrWhiteSpace(f.Address) || !string.IsNullOrWhiteSpace(f.Email)));
-            }
-            send.Items.Add(Ui.Item("地址 / 多人…", () => { Flush(); Host.SendCustom(Note); }));
-            m.Items.Add(send);
+            m.Items.Add(Ui.Item("发送到…", () => { Flush(); Host.SendCustom(Note); }, Host.ShortcutFor("send-many")));
             m.Items.Add(new Separator());
             var behavior = Ui.Sub("显示与行为");
             behavior.Items.Add(Ui.Item("点击穿透", () => Toggle("ghost"), "", Note.Ghost));

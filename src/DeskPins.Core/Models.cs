@@ -102,13 +102,6 @@ namespace DeskPins.Core
         public string ColorHex { get { return Color; } }
     }
     [DataContract]
-    public sealed class Friend
-    {
-        [DataMember] public string Id = Guid.NewGuid().ToString("N"), Name = "", Address = "", Email = "", Group = "";
-        [DataMember] public int Favorite;
-        [DataMember] public bool Separator;
-    }
-    [DataContract]
     public sealed class NoteStyle
     {
         [DataMember] public string Name = "默认", Color = "#FFFFB4", Foreground = "#000000", FontName = "Verdana";
@@ -126,7 +119,7 @@ namespace DeskPins.Core
         [DataMember] public int SnoozeMinutes = 5, NetworkPort = 52673, SmtpPort = 587, BackupHours = 24, ClosedRetentionDays = 0;
         [DataMember] public bool SmtpSsl = true;
         [DataMember] public string AlarmSound = "", WakeSound = "", SmtpHost = "", SmtpUser = "", SmtpSecret = "", SmtpFrom = "";
-        [DataMember] public string GlobalNewKey = "", GlobalToggleKey = "", GlobalManageKey = "", TransferFile = "", SkinPath = "", FriendsServer = "", Language = "zh-CN";
+        [DataMember] public string GlobalNewKey = "", GlobalToggleKey = "", GlobalManageKey = "", TransferFile = "", SkinPath = "", Language = "zh-CN";
         [DataMember] public string PasswordVerifier = "";
         [DataMember] public int TomorrowHour, TomorrowMinute;
         [DataMember] public DateTime LastBackupUtc = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
@@ -181,6 +174,8 @@ namespace DeskPins.Core
             if (ManagerTagFilter == null) ManagerTagFilter = "";
             if (ManagerSelectedNoteId == null) ManagerSelectedNoteId = "";
             if (ManagerCalendarDate == DateTime.MinValue) ManagerCalendarDate = DateTime.Today;
+            // 旧目录可能缺少该字段，反序列化会得到 Unspecified 的 MinValue；改回 UTC，避免 JSON 序列化越界。
+            if (LastBackupUtc == DateTime.MinValue) LastBackupUtc = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
             if (SearchTagFilter == null) SearchTagFilter = new List<string>();
             SearchTagFilter.RemoveAll(string.IsNullOrEmpty);
             if (string.IsNullOrWhiteSpace(Language)) Language = "zh-CN";
@@ -241,14 +236,13 @@ namespace DeskPins.Core
         [DataMember] public List<Folder> Folders = new List<Folder>();
         [DataMember] public List<NoteStack> Stacks = new List<NoteStack>();
         [DataMember] public List<Tag> Tags = new List<Tag>();
-        [DataMember] public List<Friend> Friends = new List<Friend>();
         // 下一个可用的便签序号高水位；只增不减，避免删除最高号后复用旧序号。
         [DataMember] public int NextNoteNumber = 1;
         [DataMember] public double StackDockLeft = 40, StackDockTop = 40, StackDockWidth = 170;
         [DataMember] public bool StackDockTopmost, StackDockMinimal;
         public void Normalize()
         {
-            if (Settings == null) Settings = new Settings(); Settings.Normalize(); if (Folders == null) Folders = new List<Folder>(); if (Stacks == null) Stacks = new List<NoteStack>(); if (Tags == null) Tags = new List<Tag>(); if (Friends == null) Friends = new List<Friend>(); if (NextNoteNumber < 1) NextNoteNumber = 1;
+            if (Settings == null) Settings = new Settings(); Settings.Normalize(); if (Folders == null) Folders = new List<Folder>(); if (Stacks == null) Stacks = new List<NoteStack>(); if (Tags == null) Tags = new List<Tag>(); if (NextNoteNumber < 1) NextNoteNumber = 1;
             var assigned = new HashSet<string>(Stacks.Where(s => !string.IsNullOrEmpty(s.Color) && s.Color != "#FFFFB4").Select(s => s.Color));
             foreach (var stack in Stacks)
             {

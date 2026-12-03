@@ -66,7 +66,7 @@ WPF 便签 / 管理 / 设置
 | src/DeskPins.App/MarkdownList.cs | Markdown 列表段落：行首标记、悬挂缩进、层级前缀与下一标记计算；不依赖 WPF List |
 | src/DeskPins.App/MarkdownEditing.cs | 行首标记自动格式化、回车行内提交、纯文本粘贴转换与插入；由 TextEditor 的键盘 / 粘贴事件调用 |
 | src/DeskPins.App/MarkdownExporter.cs | FlowDocument → Markdown（标题 / 列表 / 强调 / 链接 / 代码块，允许有损）；`.md` 导出使用 |
-| src/DeskPins.App/CollectionsWindow.cs | 联系人完整草稿表单、收藏文件夹 / 标签批量管理；同文件 StackDockWindow 为圆角横向暗色堆叠标签条（6px 置顶色块 + 可拖动排序页签；普通 / 极简两种页签内容） |
+| src/DeskPins.App/CollectionsWindow.cs | 收藏文件夹 / 标签批量管理；同文件 StackDockWindow 为圆角横向暗色堆叠标签条（6px 置顶色块 + 可拖动排序页签；普通 / 极简两种页签内容） |
 | src/DeskPins.App/SettingsWindow.cs | 非模态九页设置、独立草稿、全字段校验定位、样式预览、快捷键分组搜索及即时数据维护 |
 | src/DeskPins.App/SettingsFieldState.cs | 跨页面 / 样式保留 Raw / Error 与定位信息；Check 仅把合法输入应用到草稿 |
 | src/DeskPins.App/UiTheme.cs | 局部窗口字体、系统高对比度色刷、输入与按钮样式；不注入 Application 全局资源 |

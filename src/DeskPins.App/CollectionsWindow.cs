@@ -1,8 +1,5 @@
 using System;
 using System.Linq;
-using System.Globalization;
-using System.Net;
-using System.Net.Mail;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,7 +12,8 @@ namespace DeskPins.App
     {
         public CollectionsWindow(AppHost host, string type)
         {
-            Title = Ui.Text(type == "friends" ? "联系人" : type == "folders" ? "收藏文件夹" : "标签");
+            if (type != "folders" && type != "tags") throw new ArgumentException("未知集合类型。", nameof(type));
+            Title = Ui.Text(type == "folders" ? "收藏文件夹" : "标签");
             Width = 680; Height = 520; WindowStartupLocation = WindowStartupLocation.CenterScreen; ShowInTaskbar = false;
             UiTheme.Apply(this); Ui.FitDialog(this, 460, 320);
             var panel = new DockPanel();
@@ -30,7 +28,7 @@ namespace DeskPins.App
             Action<object> refresh = selected =>
             {
                 list.ItemsSource = null;
-                list.ItemsSource = type == "friends" ? (System.Collections.IEnumerable)host.Library.Catalog.Friends : type == "folders" ? host.Library.Catalog.Folders : (System.Collections.IEnumerable)host.Library.Catalog.Tags;
+                list.ItemsSource = type == "folders" ? (System.Collections.IEnumerable)host.Library.Catalog.Folders : (System.Collections.IEnumerable)host.Library.Catalog.Tags;
                 list.SelectedItem = selected; if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
             };
             Action<object> edit = item =>
@@ -38,40 +36,26 @@ namespace DeskPins.App
                 object edited;
                 try
                 {
-                    if (type == "friends")
+                    edited = item == null ? (type == "folders" ? (object)new Folder() : new Tag()) : item is Folder folder ? (object)Json.Read<Folder>(Json.Bytes(folder)) : Json.Read<Tag>(Json.Bytes((Tag)item));
+                    if (!CollectionEditor.Edit(this, host, edited, type)) return;
+                    var draft = edited;
+                    host.Library.Atomic(() =>
                     {
-                        var draft = EditFriend(item as Friend); if (draft == null) return;
-                        edited = item ?? draft;
-                        host.Library.Atomic(() =>
+                        if (type == "folders")
                         {
-                            if (item == null) host.Library.Catalog.Friends.Add(draft);
-                            else { var friend = (Friend)item; friend.Name = draft.Name; friend.Address = draft.Address; friend.Email = draft.Email; friend.Group = draft.Group; friend.Favorite = draft.Favorite; }
-                            host.Library.SaveCatalog();
-                        });
-                    }
-                    else
-                    {
-                        edited = item == null ? (type == "folders" ? (object)new Folder() : new Tag()) : item is Folder folder ? (object)Json.Read<Folder>(Json.Bytes(folder)) : Json.Read<Tag>(Json.Bytes((Tag)item));
-                        if (!CollectionEditor.Edit(this, host, edited, type)) return;
-                        var draft = edited;
-                        host.Library.Atomic(() =>
+                            var f = (Folder)draft;
+                            if (item == null) host.Library.Catalog.Folders.Add(f);
+                            else { var original = (Folder)item; original.Name = f.Name; original.ParentId = f.ParentId; }
+                        }
+                        else
                         {
-                            if (type == "folders")
-                            {
-                                var f = (Folder)draft;
-                                if (item == null) host.Library.Catalog.Folders.Add(f);
-                                else { var original = (Folder)item; original.Name = f.Name; original.ParentId = f.ParentId; }
-                            }
-                            else
-                            {
-                                var t = (Tag)draft;
-                                if (item == null) host.Library.Catalog.Tags.Add(t);
-                                else { var original = (Tag)item; original.Name = t.Name; original.Color = t.Color; }
-                            }
-                            host.Library.SaveCatalog();
-                        });
-                        if (item != null) edited = item;
-                    }
+                            var t = (Tag)draft;
+                            if (item == null) host.Library.Catalog.Tags.Add(t);
+                            else { var original = (Tag)item; original.Name = t.Name; original.Color = t.Color; }
+                        }
+                        host.Library.SaveCatalog();
+                    });
+                    if (item != null) edited = item;
                     refresh(edited); list.Focus();
                 }
                 catch (Exception ex) { refresh(null); Ui.Error(ex, this); }
@@ -86,8 +70,7 @@ namespace DeskPins.App
                 {
                     host.Library.Atomic(() =>
                     {
-                        if (type == "friends") host.Library.Catalog.Friends.Remove((Friend)selected);
-                        else if (type == "folders")
+                        if (type == "folders")
                         {
                             var f = (Folder)selected;
                             foreach (var n in host.Library.Notes.Values.Where(n => n.FolderId == f.Id).ToArray()) host.Library.Move(n, NoteState.Stored);
@@ -106,7 +89,7 @@ namespace DeskPins.App
                 }
                 catch (Exception ex) { refresh(null); Ui.Error(ex, this); }
             }); dangerTools.Children.Add(delete);
-            Button encryption = null, up = null;
+            Button encryption = null;
             if (type == "folders")
             {
                 encryption = Ui.Button("切换加密", () =>
@@ -116,21 +99,10 @@ namespace DeskPins.App
                     catch (Exception ex) { refresh(null); Ui.Error(ex, this); }
                 }); tools.Children.Add(encryption);
             }
-            if (type == "friends")
-            {
-                tools.Children.Add(Ui.Button("新建分隔线", () => { var f = new Friend { Name = "────────", Separator = true }; host.Library.Atomic(() => { host.Library.Catalog.Friends.Add(f); host.Library.SaveCatalog(); }); refresh(f); list.Focus(); }));
-                tools.Children.Add(Ui.Button("同步联系人", () => { host.SyncFriends(); refresh(list.SelectedItem); }));
-                up = Ui.Button("上移", () =>
-                {
-                    var f = list.SelectedItem as Friend; if (f == null) return; int i = host.Library.Catalog.Friends.IndexOf(f); if (i <= 0) return;
-                    host.Library.Atomic(() => { host.Library.Catalog.Friends.RemoveAt(i); host.Library.Catalog.Friends.Insert(i - 1, f); host.Library.SaveCatalog(); }); refresh(f); list.Focus();
-                }); tools.Children.Add(up);
-            }
             Action update = () =>
             {
                 editButton.IsEnabled = delete.IsEnabled = list.SelectedItem != null;
                 if (encryption != null) encryption.IsEnabled = list.SelectedItem != null;
-                if (up != null) up.IsEnabled = list.SelectedIndex > 0;
             };
             list.SelectionChanged += (s, e) => update();
             list.MouseDoubleClick += (s, e) => { if (list.SelectedItem != null) edit(list.SelectedItem); };
@@ -138,58 +110,6 @@ namespace DeskPins.App
             var close = Ui.Button("关闭", Close); close.IsCancel = true;
             Ui.DialogContent(this, panel, close); refresh(null); update();
             Loaded += (s, e) => Dispatcher.BeginInvoke(new Action(() => list.Focus()), System.Windows.Threading.DispatcherPriority.Input);
-        }
-
-        private Friend EditFriend(Friend original)
-        {
-            var draft = original == null ? new Friend() : Json.Read<Friend>(Json.Bytes(original));
-            var dialog = new Window { Owner = this, Title = Ui.Text(original == null ? "新建联系人" : "编辑联系人"), Width = 480, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-            UiTheme.Apply(dialog); Ui.FitDialog(dialog, 400, 0);
-            var panel = new StackPanel();
-            panel.Children.Add(new TextBlock { Text = dialog.Title, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 2, 6) });
-            panel.Children.Add(new TextBlock { Text = Ui.Text(draft.Separator ? "此项目是联系人菜单分隔线。" : "填写主机地址或邮件地址；同时填写时优先使用主机地址。"), Foreground = UiTheme.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 6) });
-            var name = new TextBox { Text = draft.Name }; var address = new TextBox { Text = draft.Address }; var email = new TextBox { Text = draft.Email }; var group = new TextBox { Text = draft.Group }; var favorite = new TextBox { Text = draft.Favorite.ToString(CultureInfo.CurrentCulture) };
-            Ui.Field(panel, "名称", name);
-            if (!draft.Separator)
-            {
-                Ui.Field(panel, "主机地址（可含 :端口；留空使用邮件）", address);
-                Ui.Field(panel, "邮件地址", email); Ui.Field(panel, "组路径（例如 团队/开发）", group); Ui.Field(panel, "快捷发送序号 1–10（0=无）", favorite);
-            }
-            var save = Ui.PrimaryButton("保存", () =>
-            {
-                var n = (name.Text ?? "").Trim(); var a = (address.Text ?? "").Trim(); var mail = (email.Text ?? "").Trim(); int order = draft.Favorite;
-                if (n.Length == 0) { CollectionEditor.ValidationError(dialog, name, "名称不能为空。"); return; }
-                if (!draft.Separator)
-                {
-                    if (a.Length == 0 && mail.Length == 0) { CollectionEditor.ValidationError(dialog, address, "请填写主机地址或邮件地址。"); return; }
-                    if (a.Length > 0 && !ValidAddress(a)) { CollectionEditor.ValidationError(dialog, address, "请输入有效主机地址；端口需为 1–65535 的整数。"); return; }
-                    if (mail.Length > 0)
-                    {
-                        try { var parsed = new MailAddress(mail); if (!string.Equals(parsed.Address, mail, StringComparison.OrdinalIgnoreCase) || !mail.Contains("@")) throw new FormatException(); }
-                        catch (FormatException) { CollectionEditor.ValidationError(dialog, email, "请输入有效邮件地址。"); return; }
-                    }
-                    if (!int.TryParse(favorite.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out order) || order < 0 || order > 10) { CollectionEditor.ValidationError(dialog, favorite, "快捷发送序号需为 0–10 的整数。"); return; }
-                }
-                draft.Name = n; draft.Address = a; draft.Email = mail; draft.Group = (group.Text ?? "").Trim(); draft.Favorite = order; dialog.DialogResult = true;
-            }); save.IsDefault = true;
-            var cancel = Ui.Button("取消", dialog.Close); cancel.IsCancel = true;
-            Ui.DialogContent(dialog, panel, save, cancel);
-            dialog.Loaded += (s, e) => dialog.Dispatcher.BeginInvoke(new Action(() => { name.Focus(); name.SelectAll(); }), System.Windows.Threading.DispatcherPriority.Input);
-            return dialog.ShowDialog() == true ? draft : null;
-        }
-
-        private static bool ValidAddress(string address)
-        {
-            if (address.Any(char.IsWhiteSpace) || address.IndexOfAny(new[] { '/', '\\', '@', ';', '[', ']' }) >= 0) return false;
-            IPAddress ip; if (IPAddress.TryParse(address, out ip)) return true;
-            string host = address; int colon = address.LastIndexOf(':');
-            if (colon >= 0)
-            {
-                if (colon == 0 || colon != address.IndexOf(':')) return false;
-                int port; if (!int.TryParse(address.Substring(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture, out port) || port < 1 || port > 65535) return false;
-                host = address.Substring(0, colon);
-            }
-            return Uri.CheckHostName(host) != UriHostNameType.Unknown;
         }
     }
     public sealed class StackDockWindow : Window
