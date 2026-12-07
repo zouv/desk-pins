@@ -397,6 +397,7 @@ namespace DeskPins.Tests
             double baseIndent = indentParagraph.Padding.Left;
             Check(MarkdownEditing.ChangeListIndent(indentEditor, false), "tab indents a list item");
             Check(indentParagraph.Padding.Left == baseIndent + MarkdownList.Step(indentEditor.Document.FontSize), "tab indents by two spaces");
+            Check(Math.Abs(indentParagraph.Padding.Left + indentParagraph.TextIndent - MarkdownList.Step(indentEditor.Document.FontSize)) < 0.01, "tab moves the nested list marker visually");
             Check(MarkdownEditing.Enter(indentEditor), "enter after an indented list item creates the next item");
             var nextIndented = (Paragraph)indentEditor.CaretPosition.Paragraph;
             Check(nextIndented.Padding.Left == indentParagraph.Padding.Left && MarkdownList.TryMarker(nextIndented, out var indentedMarker) && indentedMarker == "•", "enter keeps the indented list style");
@@ -473,6 +474,33 @@ namespace DeskPins.Tests
             orderedEditor.Document.Blocks.Clear(); orderedEditor.Document.Blocks.Add(new Paragraph());
             orderedEditor.CaretPosition = orderedEditor.Document.ContentEnd; orderedEditor.CaretPosition.InsertTextInRun("1."); orderedEditor.CaretPosition = orderedEditor.Document.ContentEnd;
             Check(MarkdownEditing.TryAutoFormat(orderedEditor) && new TextRange(orderedEditor.Document.ContentStart, orderedEditor.Document.ContentEnd).Text.TrimStart().StartsWith("1."), "numbered marker becomes a compact numbered list");
+
+            var explicitOrderedEditor = new TextEditor();
+            explicitOrderedEditor.Document.Blocks.Clear(); explicitOrderedEditor.Document.Blocks.Add(new Paragraph(new Run("3. xxx"))); explicitOrderedEditor.Document.Blocks.Add(new Paragraph());
+            explicitOrderedEditor.CaretPosition = explicitOrderedEditor.Document.Blocks.Last().ContentEnd;
+            explicitOrderedEditor.CaretPosition.InsertTextInRun("4."); explicitOrderedEditor.CaretPosition = explicitOrderedEditor.Document.Blocks.Last().ContentEnd;
+            Check(MarkdownEditing.TryAutoFormat(explicitOrderedEditor) && MarkdownList.TryMarker(explicitOrderedEditor.CaretPosition.Paragraph, out var explicitOrderedMarker) && explicitOrderedMarker == "4.", "typed ordered number is preserved on space");
+
+            var orderedNestEditor = new TextEditor();
+            orderedNestEditor.Document.Blocks.Clear(); orderedNestEditor.Document.Blocks.Add(new Paragraph(new Run("3. xxx")));
+            var orderedParent = (Paragraph)orderedNestEditor.Document.Blocks.First();
+            MarkdownList.Apply(orderedParent, 0, "3.", orderedNestEditor.Document.FontSize);
+            orderedNestEditor.CaretPosition = orderedParent.ContentEnd;
+            Check(MarkdownEditing.Enter(orderedNestEditor) && MarkdownList.TryMarker(orderedNestEditor.CaretPosition.Paragraph, out var continuedOrderedMarker) && continuedOrderedMarker == "4.", "enter continues the typed ordered sequence");
+            var orderedChild = orderedNestEditor.CaretPosition.Paragraph;
+            Check(MarkdownEditing.ChangeListIndent(orderedNestEditor, false), "tab indents a continued ordered item");
+            Check(MarkdownList.TryMarker(orderedChild, out var nestedOrderedMarker) && nestedOrderedMarker == "1." && MarkdownList.LevelFromPrefix(orderedChild) == 1, "tab starts a nested ordered sequence at one");
+            Check(Math.Abs(orderedChild.Padding.Left + orderedChild.TextIndent - MarkdownList.Step(orderedNestEditor.Document.FontSize)) < 0.01, "continued ordered item visibly indents on tab");
+            orderedNestEditor.CaretPosition.InsertTextInRun("child"); orderedNestEditor.CaretPosition = orderedChild.ContentEnd;
+            Check(MarkdownEditing.Enter(orderedNestEditor) && MarkdownList.TryMarker(orderedNestEditor.CaretPosition.Paragraph, out var nestedNextMarker) && nestedNextMarker == "2.", "enter continues the nested ordered sequence");
+            var orderedNext = orderedNestEditor.CaretPosition.Paragraph;
+            Check(MarkdownEditing.ChangeListIndent(orderedNestEditor, true) && MarkdownList.TryMarker(orderedNext, out var outdentedOrderedMarker) && outdentedOrderedMarker == "4." && MarkdownList.LevelFromPrefix(orderedNext) == 0, "shift tab rejoins the parent ordered sequence");
+            MarkdownList.ReplaceMarker(orderedNext, "☐");
+            Check(MarkdownList.TryMarker(orderedNext, out var replacedNestedMarker) && replacedNestedMarker == "☐", "list marker replacement works with a separate level prefix run");
+            orderedNestEditor.CaretPosition = orderedNext.ContentEnd;
+            MarkdownEditing.ChangeListIndent(orderedNestEditor, false);
+            MarkdownEditing.ApplyBulletList(orderedNestEditor, false);
+            Check(MarkdownList.TryMarker(orderedNext, out var resetListMarker) && resetListMarker == "•" && MarkdownList.LevelFromPrefix(orderedNext) == 0 && orderedNext.Padding.Left == MarkdownList.Indent(0, "•", orderedNestEditor.Document.FontSize), "list menu clears stale nesting metadata");
 
             var undoEditor = new TextEditor();
             undoEditor.Document.Blocks.Clear(); undoEditor.Document.Blocks.Add(new Paragraph());
@@ -592,6 +620,13 @@ namespace DeskPins.Tests
             var nestedReload = new TextEditor(); nestedReload.Read(nestedNote);
             var nestedParagraph = nestedReload.Document.Blocks.OfType<Paragraph>().Last(p => MarkdownList.TryMarker(p, out var nestedMarker) && nestedMarker == "•");
             Check(nestedParagraph.Padding.Left > MarkdownList.Indent(0, "•", nestedReload.Document.FontSize), "nested markdown list level survives RTF round trip");
+            Check(Math.Abs(nestedParagraph.Padding.Left + nestedParagraph.TextIndent - MarkdownList.Step(nestedReload.Document.FontSize)) < 0.01, "nested list visual indent survives RTF round trip");
+
+            var nestedOrderedDocument = MarkdownRenderer.ToFlowDocument("3. 父\n   1. 子", 14, font);
+            Check(MarkdownList.LevelFromPrefix(nestedOrderedDocument.Blocks.OfType<Paragraph>().Last()) == 1, "ordered markdown nesting renders at the child level");
+            string nestedOrderedMarkdown = MarkdownExporter.ToMarkdown(nestedOrderedDocument, 14);
+            var nestedOrderedRoundTrip = MarkdownRenderer.ToFlowDocument(nestedOrderedMarkdown, 14, font);
+            Check(MarkdownList.LevelFromPrefix(nestedOrderedRoundTrip.Blocks.OfType<Paragraph>().Last()) == 1, "ordered list nesting survives markdown export");
 
             Console.WriteLine("LEGACY-1");
             var legacyEditor = new TextEditor();

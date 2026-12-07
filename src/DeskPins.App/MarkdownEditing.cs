@@ -42,7 +42,7 @@ namespace DeskPins.App
                 new TextRange(paragraph.ContentStart, editor.CaretPosition).Text = "";
                 if (level > 0 && paragraph.Parent != null) ApplyHeadingStyle(editor, paragraph, level);
                 else if (quote && paragraph.Parent != null) ApplyQuoteStyle(editor, paragraph);
-                else if (ordered && paragraph.Parent != null) ApplyListMarker(editor, paragraph, "1.", indentLevel);
+                else if (ordered && paragraph.Parent != null) ApplyListMarker(editor, paragraph, body, indentLevel);
                 else if (bullet && paragraph.Parent != null) ApplyListMarker(editor, paragraph, task.HasValue ? task.Value.ToString() : MarkdownList.BulletMarker, indentLevel);
                 editor.CaretPosition = paragraph.ContentEnd;
             }
@@ -396,11 +396,42 @@ namespace DeskPins.App
             int next = Math.Max(0, level + (outdent ? -1 : 1));
             if (next != level)
             {
+                string nextMarker = MarkerForIndent(paragraph, marker, next);
                 editor.BeginChange();
-                try { MarkdownList.SetLevel(paragraph, next, marker, editor.Document.FontSize); editor.CaretPosition = paragraph.ContentEnd; }
+                try
+                {
+                    if (nextMarker != marker) MarkdownList.ReplaceMarker(paragraph, nextMarker);
+                    MarkdownList.SetLevel(paragraph, next, nextMarker, editor.Document.FontSize);
+                    editor.CaretPosition = paragraph.ContentEnd;
+                }
                 finally { editor.EndChange(); }
             }
             return true;
+        }
+
+        private static string MarkerForIndent(Paragraph paragraph, string marker, int targetLevel)
+        {
+            if (!IsOrderedMarker(marker)) return marker;
+            var previous = paragraph.PreviousBlock as Paragraph;
+            while (previous != null)
+            {
+                string previousMarker;
+                if (!MarkdownList.TryMarker(previous, out previousMarker)) break;
+                int previousLevel = MarkdownList.LevelFromPrefix(previous);
+                if (previousLevel < targetLevel) break;
+                if (previousLevel == targetLevel)
+                {
+                    if (IsOrderedMarker(previousMarker)) return MarkdownList.NextMarker(previousMarker);
+                    break;
+                }
+                previous = previous.PreviousBlock as Paragraph;
+            }
+            return "1.";
+        }
+
+        private static bool IsOrderedMarker(string marker)
+        {
+            return !string.IsNullOrEmpty(marker) && marker.Length > 1 && marker[marker.Length - 1] == '.' && marker.Take(marker.Length - 1).All(c => c >= '0' && c <= '9');
         }
 
         private static bool IndentPlain(TextEditor editor, bool outdent)
@@ -469,7 +500,7 @@ namespace DeskPins.App
                     string existing;
                     if (MarkdownList.TryMarker(paragraph, out existing)) MarkdownList.ReplaceMarker(paragraph, marker);
                     else new Run(marker + " ", paragraph.ContentStart);
-                    MarkdownList.Apply(paragraph, 0, marker, editor.Document.FontSize);
+                    MarkdownList.SetLevel(paragraph, 0, marker, editor.Document.FontSize);
                 }
             }
             finally { editor.EndChange(); }
@@ -488,7 +519,7 @@ namespace DeskPins.App
                     string existing;
                     if (MarkdownList.TryMarker(paragraph, out existing)) MarkdownList.ReplaceMarker(paragraph, "☐");
                     else { var glyph = new Run("☐", paragraph.ContentStart) { FontFamily = MarkdownRenderer.CheckboxFont }; new Run(" ", glyph.ElementEnd); }
-                    MarkdownList.Apply(paragraph, 0, "☐", editor.Document.FontSize);
+                    MarkdownList.SetLevel(paragraph, 0, "☐", editor.Document.FontSize);
                 }
             }
             finally { editor.EndChange(); }

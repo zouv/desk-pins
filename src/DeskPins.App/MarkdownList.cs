@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Documents;
@@ -44,10 +45,12 @@ namespace DeskPins.App
         public static void Apply(Paragraph paragraph, int level, string marker, double fontSize)
         {
             if (paragraph == null) return;
+            double baseIndent = Indent(0, marker, fontSize);
             double indent = Indent(level, marker, fontSize);
             paragraph.Margin = new Thickness(0, 1, 0, 1);
             paragraph.Padding = new Thickness(indent, 0, 0, 0);
-            paragraph.TextIndent = -indent;
+            // 负首行缩进只抵消标记宽度；层级缩进必须保留，否则 Tab 改了 Padding 却看不到标记移动。
+            paragraph.TextIndent = -baseIndent;
         }
 
         public static void SetLevel(Paragraph paragraph, int level, string marker, double fontSize)
@@ -71,12 +74,33 @@ namespace DeskPins.App
 
         public static void ReplaceMarker(Paragraph paragraph, string marker)
         {
-            var first = paragraph == null ? null : paragraph.Inlines.FirstInline as Run;
-            if (first == null || string.IsNullOrEmpty(first.Text)) return;
-            var match = markerPattern.Match(first.Text);
+            if (paragraph == null) return;
+            string text = new TextRange(paragraph.ContentStart, paragraph.ContentEnd).Text.TrimStart('\r', '\n');
+            var match = markerPattern.Match(text);
             if (!match.Success) return;
-            int prefix = match.Groups[1].Index;
-            first.Text = first.Text.Substring(0, prefix) + marker + " " + first.Text.Substring(match.Length);
+            int start = match.Groups[1].Index;
+            int remaining = match.Length - start;
+            int offset = 0;
+            bool replacing = false;
+            foreach (var run in paragraph.Inlines.OfType<Run>().ToArray())
+            {
+                if (!replacing)
+                {
+                    if (start < offset || start >= offset + run.Text.Length) { offset += run.Text.Length; continue; }
+                    int local = start - offset;
+                    int take = Math.Min(remaining, run.Text.Length - local);
+                    run.Text = run.Text.Substring(0, local) + marker + " " + run.Text.Substring(local + take);
+                    remaining -= take;
+                    replacing = true;
+                }
+                else if (remaining > 0)
+                {
+                    int take = Math.Min(remaining, run.Text.Length);
+                    run.Text = run.Text.Substring(take);
+                    remaining -= take;
+                }
+                if (remaining == 0) return;
+            }
         }
 
         public static string NextMarker(string marker)

@@ -33,11 +33,12 @@
 - 公共弹框：Ui.DialogContent 提供滚动正文与固定按钮页脚，FitDialog 限工作区并为非任务栏窗口补活动 Owner；PrimaryButton / DangerButton 区分主要 / 危险动作，确认默认 No。输入框在 Loaded 后 Dispatcher 聚焦 / 全选；集合、提醒、附着验证失败定位字段，危险动作独立并明确后果。ScheduleWindow 仅对已有休眠 / 重复或闹钟显示“现有提醒”清除区。
 - 菜单按需生成：Ui.Item 接收 check / enabled；NoteWindow.Menu 首层保留常用操作，将整理、显示行为、导出传输分别收进二级菜单并保留快捷键，仍标明关闭可恢复、永久删除及传输后关闭；Alt+F4 只关闭当前便签（进入 Closed），不退出应用。TextMenu 按选区动态显示所选文字 / 全文格式，段落、插入和高亮分组，按锁定、选择、剪贴板状态启停；ImageMenu 按锁定、选择、剪贴板和 CanUndo / CanRedo 启停。BuildTray 分新建（常用「新建便签」+「新建」子菜单）、显隐 / 管理、发送 / 工具与退出组；悬停提示说明截屏用途；数据维护只在设置页。
 - 便签属性由 NotePropertiesWindow 统一提供：NoteWindow.Menu 的“属性…”与管理器预览 / 右键入口都调用它，只读展示标题、状态、类型、时间、文件夹、堆叠、标签、加密 / 锁定、本地自增序号与完整 GUID 标识符；不要再在各自窗口重复拼一套属性弹框。
-- Markdown 列表不使用 WPF List，而是带行首标记的普通段落（MarkdownList）：`•` / `1.` / `☐` / `☑` + 空格，`Padding.Left` 与负 `TextIndent` 形成悬挂缩进，标记与正文左缘对齐，上下 Margin 固定 1px，嵌套层级用零宽空格前缀写入 RTF（PlainText / 导出时剔除）。回车在非空列表项后新建同类型项（编号递增、任务默认 ☐），空列表项回车退出；Tab / Shift+Tab 按约四个空格调整层级，Enter 保持当前层级，Tab 在 TextEditor 所属窗口的 PreviewKeyDown 中处理（RichTextBox 类处理可能吞掉 Tab），旧 WPF 列表按 Tab 时自动迁移；旧便签的 WPF List 在 TextEditor.Read 中由 MarkdownRenderer.ConvertLists 迁移。任务勾选框统一使用 Segoe UI Symbol 字体的 `☐` / `☑`，由 TextEditor 的 PreviewMouseMove / PreviewMouseLeftButtonDown 提供手型光标与单击切换，命中区向右侧扩展。
-- Markdown 自动识别在空格触发：`[ ]` / `[]` / `[x]`（含全角括号与全角空格、行首少量空格）任务、`|` / `>` 引用、`` `内容` `` 行内代码、成对围栏代码块、列表 / 标题。段落回车：引用与代码块直接退出到正文段落（Shift+Enter 在块内换行）；标题段后新建普通段落；任务 / 列表按上述规则续项。
+- Markdown 列表不使用 WPF List，而是带行首标记的普通段落（MarkdownList）：`•` / `1.` / `☐` / `☑` + 空格，`Padding.Left` 与负 `TextIndent` 形成悬挂缩进，负首行缩进只抵消标记宽度、保留层级位移，上下 Margin 固定 1px，嵌套层级用零宽空格前缀写入 RTF（PlainText / 导出时剔除）。回车在非空列表项后新建同类型项（编号递增、任务默认 ☐），空列表项回车退出；Tab / Shift+Tab 按约四个空格调整层级，Enter 保持当前层级，有序项按目标层级的同级前项续号、没有同级前项则从 1 开始。Tab 在 TextEditor 所属窗口的 PreviewKeyDown 中处理（RichTextBox 类处理可能吞掉 Tab），旧 WPF 列表按 Tab 时自动迁移；旧便签的 WPF List 在 TextEditor.Read 中由 MarkdownRenderer.ConvertLists 迁移。任务勾选框统一使用 Segoe UI Symbol 字体的 `☐` / `☑`，由 TextEditor 的 PreviewMouseMove / PreviewMouseLeftButtonDown 提供手型光标与单击切换，命中区向右侧扩展。
+- 列表菜单切换类型时同时清理旧层级前缀；ReplaceMarker 必须支持零宽前缀、标记和空格分属不同 Run 的段落，不能只改 FirstInline。
+- Markdown 自动识别在空格触发：`[ ]` / `[]` / `[x]`（含全角括号与全角空格、行首少量空格）任务、`|` / `>` 引用、`` `内容` `` 行内代码、成对围栏代码块、列表 / 标题；有序列表保留用户输入的起始数字，不强制改成 1。段落回车：引用与代码块直接退出到正文段落（Shift+Enter 在块内换行）；标题段后新建普通段落；任务 / 列表按上述规则续项。
 - 手写空格缩进的列表（`    •` / `    1.` / `    ☐` / `    -` / `    [ ]`）由 TryRawList 处理：回车按相同前导空格续写下一项（编号递增、任务默认 ☐），空项回车退出；Tab / Shift+Tab 直接增删四个前导空格，不用 MarkdownList 的层级前缀。正文 / 引用 / 代码块内 Tab 也插入四个空格，Shift+Tab 删除最多四个前导空格。
 - TextEditor 必须开启 IsInactiveSelectionHighlightEnabled：右键菜单 / 其他窗口获得焦点时，选中文字仍要显示选区高亮；右键点击选区内由 PreviewMouseRightButtonDown 拦截默认折叠，不能再依赖焦点保持。
-- 标题字号 = 文档基础字号 × 级别系数（MarkdownRenderer.HeadingSize）；导出只识别 H1–H5，H6 与正文粗体同字号，按粗体段落导出。`.md` 导出走 AppHost.ExportTo，用 TextEditor.Read 后 MarkdownExporter.ToMarkdown，不把导出结果反写回 Note.Body。
+- 标题字号 = 文档基础字号 × 级别系数（MarkdownRenderer.HeadingSize）；导出只识别 H1–H5，H6 与正文粗体同字号，按粗体段落导出。`.md` 导出走 AppHost.ExportTo，用 TextEditor.Read 后 MarkdownExporter.ToMarkdown，不把导出结果反写回 Note.Body；嵌套列表统一每级四格，兼容有序列表至少三格的子级缩进要求。
 
 ## 4. 接口契约
 
@@ -68,3 +69,4 @@
 - 引用应用到列表段落时必须把 `TextIndent` 归零，且 TextEditor.NormalizeBlock 检测到引用样式（左边框 / 斜体）时不能再按 MarkdownList 重套负缩进，否则首行会从面板左侧被裁掉；这是 Quote 排版偶发错乱的根因。
 - 行内代码转换后必须单独插入一个使用正文字体 / 字号的空格 Run，否则后续输入会继承 Consolas / 代码底色；任务勾选框 Run 要与后面的文字分开，NormalizeCheckboxes 会把 “☐ 正文” 拆成符号字体勾选框 + 正文字体内容，不能再把整个 Run 改成符号字体。
 - WPF RichTextBox 的 Tab 可能被键盘导航 / 类处理吞掉，只在编辑器 PreviewKeyDown 处理会表现为“按 Tab 没反应”；TextEditor 必须在 Loaded 时挂到所属 Window 的 PreviewKeyDown，并在 Unloaded 时解挂。旧 WPF List 的 IncreaseIndentation 只改段落缩进、不改列表层级，Tab 时先调用 ConvertLegacyLists 再按 MarkdownList 处理。
+- MarkdownList 的 Padding.Left 包含标记宽度与层级宽度，TextIndent 若也按总宽度取负会把 Tab 层级位移抵消，只能抵消基础标记宽度。ReplaceMarker 修改 Run.Text 可能让空 Run 脱离 Inlines，跨 Run 修改必须基于快照遍历。

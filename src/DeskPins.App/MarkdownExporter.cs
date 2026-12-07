@@ -53,7 +53,8 @@ namespace DeskPins.App
                 string listText = ParagraphText(paragraph, baseSize, false);
                 int cut = Math.Min(marker.Length, listText.Length);
                 if (cut < listText.Length && listText[cut] == ' ') cut++;
-                builder.Append(new string(' ', level * 2)).Append(MarkdownList.DisplayMarker(marker)).AppendLine(listText.Substring(cut).TrimStart());
+                // 有序列表的子级至少缩进三格；统一四格与编辑器 Tab 层级一致，避免导出后丢失嵌套。
+                builder.Append(new string(' ', level * 4)).Append(MarkdownList.DisplayMarker(marker)).AppendLine(listText.Substring(cut).TrimStart());
                 builder.AppendLine();
                 return;
             }
