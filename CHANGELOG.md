@@ -12,6 +12,10 @@
 
 - GitHub Release 同时发布安装包、正式免安装 zip 与 `SHA256SUMS.txt`；Debug 包（含 PDB / 构建日志）仍生成在本地 `dist/dev` 用于排障，但不再上传，`SHA256SUMS.txt` 只列上传资产。
 
+### 修复
+
+- 修复 release / debug 包误带 `AGENTS.md`、`ARCHITECTURE.md`、`ROADMAP.md`、`CHANGELOG.md`、`HANDOFF.md` 与 `docs/01-技术栈说明.md` 等开发文档；包内现在只保留 README、使用说明、功能对照、第三方依赖与许可证。
+
 ## [0.7.7] - 2026-12-07
 
 ### 修复

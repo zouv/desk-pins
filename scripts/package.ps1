@@ -73,10 +73,15 @@ function Copy-AppFiles([string]$Configuration, [string]$Destination, [bool]$Incl
 
 function Copy-ProjectContent([string]$Destination) {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'assets') -Destination (Join-Path $Destination 'assets') -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination (Join-Path $Destination 'docs') -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination (Join-Path $Destination 'README.md') -Force
-    foreach ($document in @('AGENTS.md', 'ARCHITECTURE.md', 'ROADMAP.md', 'CHANGELOG.md', 'HANDOFF.md')) {
-        Copy-Item -LiteralPath (Join-Path $projectRoot $document) -Destination (Join-Path $Destination $document) -Force
+    # Ship only the user-facing docs referenced by README. Never package the
+    # AI/maintenance docs (AGENTS / ARCHITECTURE / ROADMAP / CHANGELOG / HANDOFF).
+    foreach ($relative in @('docs/00-目录.md', 'docs/02-使用说明.md', 'docs/03-功能对照.md', 'docs/04-第三方依赖.md')) {
+        $source = Join-Path $projectRoot $relative
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing release document: $source" }
+        $target = Join-Path $Destination $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+        Copy-Item -LiteralPath $source -Destination $target -Force
     }
 }
 
