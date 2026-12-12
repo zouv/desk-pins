@@ -54,13 +54,14 @@ DeskPins 目前处于 **0.7.6 开发版**：独立便签、托盘、富文本 / 
 
 ## 快速开始
 
-### 下载免安装包
+### 下载
 
 1. 打开 [Releases](https://github.com/zouv/desk-pins/releases/latest)。
-2. 下载 `DeskPins_<version>_x64-unpack.zip` 并解压。
-3. 双击 `DeskPins.exe` 运行。程序免安装，不需要管理员权限。
+2. 选择下载：
+   - `DeskPins_<version>_x64-setup.exe`：安装版，per-user 安装到 `%LOCALAPPDATA%\Programs\DeskPins`，无需管理员权限，提供开始菜单 / 可选桌面快捷方式与卸载入口。
+   - `DeskPins_<version>_x64-unpack.zip`：免安装版，解压后双击 `DeskPins.exe`。
 
-默认数据目录为 `%LOCALAPPDATA%\DeskPins`。如需使用独立或便携数据目录：
+安装版与免安装版共用默认数据目录 `%LOCALAPPDATA%\DeskPins`。如需使用独立或便携数据目录：
 
 ```powershell
 .\DeskPins.exe --data-dir "C:\path\to\notes"
@@ -162,7 +163,7 @@ flowchart TD
 | `verify` | 构建、回归和文档检查 |
 | `dev` | 构建并启动开发版 |
 | `run` | 启动已构建应用 |
-| `package` | 生成 `dist/dev` 调试包与 `dist/release` 免安装包（含 SHA256） |
+| `package` | 生成 `dist/dev` 调试包、`dist/release` 免安装包与 per-user setup（含 SHA256） |
 | `benchmark` | 用独立数据测量启动与内存 |
 | `smoke` | 用独立数据验证免安装包启动和单实例导入 |
 | `check-docs` | 检查协作文档（可传 `--strict`） |

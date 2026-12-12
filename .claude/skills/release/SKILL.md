@@ -108,14 +108,16 @@ description: 一条命令发布 DeskPins：校验并更新版本号、把 CHANGE
 
 ## 4. 上传 GitHub Release
 
-1. 资产固定为两项：
+1. 资产固定为三项：
    - `dist/release/DeskPins_${VERSION}_x64-unpack.zip`
+   - `dist/release/DeskPins_${VERSION}_x64-setup.exe`
    - `dist/release/SHA256SUMS.txt`
    `dist/dev/DeskPins_${VERSION}_x64-unpack-debug.zip` 留在本地排障，不上传。
 2. 如果 `gh release view "v$VERSION"` 已存在：
    ```bash
    gh release upload "v$VERSION" \
      "dist/release/DeskPins_${VERSION}_x64-unpack.zip" \
+     "dist/release/DeskPins_${VERSION}_x64-setup.exe" \
      "dist/release/SHA256SUMS.txt" --clobber
    gh release edit "v$VERSION" --title "DeskPins $VERSION" --notes-file .runtime/release-notes.md
    ```
@@ -123,6 +125,7 @@ description: 一条命令发布 DeskPins：校验并更新版本号、把 CHANGE
    ```bash
    gh release create "v$VERSION" \
      "dist/release/DeskPins_${VERSION}_x64-unpack.zip" \
+     "dist/release/DeskPins_${VERSION}_x64-setup.exe" \
      "dist/release/SHA256SUMS.txt" \
      --title "DeskPins $VERSION" --notes-file .runtime/release-notes.md
    ```
@@ -130,14 +133,14 @@ description: 一条命令发布 DeskPins：校验并更新版本号、把 CHANGE
    ```bash
    gh release view "v$VERSION" --json tagName,url,assets
    ```
-   确认两个资产名、大小与 Release 标题；失败时保留已推送提交与标签，报告可重试的上传命令，不要回滚或强推。
+   确认三个资产名、大小与 Release 标题；失败时保留已推送提交与标签，报告可重试的上传命令，不要回滚或强推。
 
 ## 5. 收尾
 
 向用户报告：
 
 - 版本号与提交 / 标签（`v$VERSION`）；
-- Release 页面 URL 与上传的两个资产；
+- Release 页面 URL 与上传的三个资产；
 - 构建、回归、打包结果；
 - 未实测项（例如真实桌面 / DPI / 外部互通）不要写成已验证。
 

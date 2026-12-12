@@ -15,7 +15,7 @@ DeskPins commands:
   verify      Build, test and check documentation
   dev         Build and start development app
   run         Start the built application
-  package     Create dev/release packages under dist/
+  package     Create dev/release packages and per-user setup under dist/
   benchmark   Measure startup and memory in isolated data
   smoke       Verify portable package with isolated data
   check-docs  Check collaboration documents (--strict supported)
