@@ -76,6 +76,7 @@
 - Windows 10 / 11，普通用户、免安装，支持独立便签窗口与系统托盘。
 - 以 Stickies 10.2a 官方帮助文档为功能参考，差异与验证状态记录于 docs/03-功能对照.md。
 - 版本号在创建工程后集中于 Directory.Build.props；性能指标必须记录测量条件，不能把目标当结果。
+- 发布资产：GitHub Release 只上传 `dist/release` 的正式 zip 与 `SHA256SUMS.txt`；`dist/dev` 的 `*-unpack-debug.zip`（含 PDB / 构建日志）仅本地排障，不上传；`SHA256SUMS.txt` 只列上传资产。
 
 
 ---

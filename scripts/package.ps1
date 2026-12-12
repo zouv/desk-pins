@@ -200,10 +200,8 @@ try {
     Write-Host '[6/6] Publish...'
     New-Item -ItemType Directory -Force -Path $distDir | Out-Null
     $releaseHash = Get-Sha256 $releaseZip
-    $devHash = Get-Sha256 $devZip
     @(
         "$releaseHash *$(Split-Path -Leaf $releaseZip)"
-        "$devHash *$(Split-Path -Leaf $devZip)"
     ) | Set-Content -LiteralPath (Join-Path $stageReleaseDir 'SHA256SUMS.txt') -Encoding ASCII
 
     Publish-PackageSet $projectRoot $stagingDir $distDir
