@@ -1,19 +1,29 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using DeskPins.Core;
 
 namespace DeskPins.App
 {
+    public sealed class LinkTarget
+    {
+        public string Address { get; private set; }
+        public Uri Uri { get; private set; }
+        public Hyperlink Hyperlink { get; private set; }
+        internal LinkTarget(string address, Uri uri, Hyperlink hyperlink) { Address = address; Uri = uri; Hyperlink = hyperlink; }
+    }
+
     public sealed class TextEditor : RichTextBox
     {
         private static readonly DependencyProperty[] formatProperties = { TextElement.FontFamilyProperty, TextElement.FontSizeProperty, TextElement.FontWeightProperty, TextElement.FontStyleProperty, TextElement.ForegroundProperty, Inline.TextDecorationsProperty };
@@ -21,7 +31,12 @@ namespace DeskPins.App
         private bool normalizing;
         private bool loading;
         private Window hostWindow;
+        private readonly ToolTip linkToolTip = new ToolTip { Placement = PlacementMode.Mouse, StaysOpen = true, Focusable = false, IsHitTestVisible = false };
+        private string hoveredLinkText;
+        private TextPointer contextPointer;
         public bool LinksClickable = true;
+        public List<string> CustomLinkSchemes = new List<string>();
+        public event EventHandler LinkEdited;
         public bool CheckboxTrailingSpace = true;
         public bool MarkdownAutoFormat = true;
         public string PlainText { get { return new TextRange(Document.ContentStart, Document.ContentEnd).Text.TrimEnd('\r', '\n').Replace("​", ""); } }
@@ -36,15 +51,145 @@ namespace DeskPins.App
             IsInactiveSelectionHighlightEnabled = true;
             Document = new FlowDocument { PagePadding = new Thickness(0) };
             ApplyParagraphStyle(Document);
-            AddHandler(Hyperlink.RequestNavigateEvent, new System.Windows.Navigation.RequestNavigateEventHandler((s, e) => { if (LinksClickable) OpenLink(e.Uri); e.Handled = true; }));
-            PreviewMouseDoubleClick += DoubleClick;
-            PreviewMouseLeftButtonDown += (s, e) => { if (e.ChangedButton == MouseButton.Left && ToggleCheckboxAt(e.GetPosition(this))) e.Handled = true; };
-            PreviewMouseMove += (s, e) => { if (e.LeftButton == MouseButtonState.Pressed) return; if (!IsReadOnly && CheckboxAt(e.GetPosition(this)) != null) Cursor = Cursors.Hand; else ClearValue(CursorProperty); };
-            TextChanged += (s, e) => NormalizeParagraphMargins();
+            // 链接只有在按住 Ctrl 时才打开；普通点击留给正文编辑，并通过悬停 Tip 显示目标地址。
+            AddHandler(Hyperlink.RequestNavigateEvent, new System.Windows.Navigation.RequestNavigateEventHandler((s, e) =>
+            {
+                if (LinksClickable && (Keyboard.Modifiers & ModifierKeys.Control) != 0) OpenLink(e.Uri);
+                e.Handled = true;
+            }));
+            PreviewMouseLeftButtonDown += OnEditorMouseLeftButtonDown;
+            PreviewMouseMove += OnEditorMouseMove;
+            MouseLeave += (s, e) => { HideLinkTip(); ClearValue(CursorProperty); };
+            PreviewMouseRightButtonDown += (s, e) => { contextPointer = GetPositionFromPoint(e.GetPosition(this), true); };
+            PreviewKeyDown += OnEditorPreviewKeyDown;
+            PreviewKeyUp += (s, e) => { if (e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl) { if (IsMouseOver) UpdateEditorHover(Mouse.GetPosition(this)); else { HideLinkTip(); ClearValue(CursorProperty); } } };
+            LostMouseCapture += (s, e) => HideLinkTip();
+            TextChanged += (s, e) => { NormalizeParagraphMargins(); HideLinkTip(); };
             DataObject.AddPastingHandler(this, MarkdownPaste);
             PreviewKeyDown += MarkdownKeyDown;
             Loaded += (s, e) => AttachWindowKeys();
-            Unloaded += (s, e) => DetachWindowKeys();
+            Unloaded += (s, e) => { DetachWindowKeys(); HideLinkTip(); };
+        }
+        private void OnEditorMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            contextPointer = null;
+            Point point = e.GetPosition(this);
+            if (!IsReadOnly && ToggleCheckboxAt(point)) { e.Handled = true; return; }
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (ctrl && LinksClickable)
+            {
+                var target = LinkAt(point);
+                if (target != null)
+                {
+                    e.Handled = true;
+                    if (target.Uri != null) OpenLink(target.Uri);
+                    return;
+                }
+            }
+            if (!ctrl)
+            {
+                var pointer = GetPositionFromPoint(point, true);
+                if (pointer != null && FindHyperlink(pointer) != null)
+                {
+                    // 普通点击把光标放进链接文字用于编辑，而不是触发超链接导航。
+                    CaretPosition = pointer.GetInsertionPosition(LogicalDirection.Forward) ?? pointer;
+                }
+            }
+        }
+        private void OnEditorMouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton == MouseButtonState.Pressed) { HideLinkTip(); return; }
+            UpdateEditorHover(e.GetPosition(this));
+        }
+        private void UpdateEditorHover(Point point)
+        {
+            if (!IsReadOnly && CheckboxAt(point) != null) { Cursor = Cursors.Hand; HideLinkTip(); return; }
+            if (LinksClickable && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            {
+                var target = LinkAt(point);
+                if (target != null)
+                {
+                    Cursor = Cursors.Hand;
+                    ShowLinkTip(target.Address);
+                    return;
+                }
+            }
+            ClearValue(CursorProperty);
+            HideLinkTip();
+        }
+        private void OnEditorPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl)
+            {
+                Dispatcher.BeginInvoke(new Action(() => { if (IsMouseOver) UpdateEditorHover(Mouse.GetPosition(this)); }), DispatcherPriority.Input);
+            }
+            else if (e.Key == Key.Apps) contextPointer = null;
+        }
+        private void ShowLinkTip(string address)
+        {
+            if (string.IsNullOrEmpty(address)) return;
+            if (hoveredLinkText == address && linkToolTip.IsOpen) return;
+            hoveredLinkText = address;
+            linkToolTip.Content = address;
+            linkToolTip.PlacementTarget = this;
+            linkToolTip.IsOpen = true;
+        }
+        private void HideLinkTip()
+        {
+            if (linkToolTip.IsOpen) linkToolTip.IsOpen = false;
+            hoveredLinkText = null;
+        }
+        public LinkTarget LinkAtCaret { get { return LinkAt(CaretPosition); } }
+        public Hyperlink HyperlinkAtCaret { get { return FindHyperlink(Selection.IsEmpty ? CaretPosition : Selection.Start); } }
+        public Hyperlink HyperlinkForContextMenu
+        {
+            get
+            {
+                var pointer = contextPointer ?? (Selection.IsEmpty ? CaretPosition : Selection.Start);
+                var link = FindHyperlink(pointer);
+                if (link == null && !Selection.IsEmpty) link = FindHyperlink(Selection.End);
+                contextPointer = null;
+                return link;
+            }
+        }
+        public LinkTarget LinkAt(Point point)
+        {
+            var position = GetPositionFromPoint(point, true);
+            return position == null ? null : LinkAt(position);
+        }
+        public LinkTarget LinkAt(TextPointer position)
+        {
+            if (position == null) return null;
+            var hyperlink = FindHyperlink(position);
+            if (hyperlink != null)
+            {
+                Uri uri = hyperlink.NavigateUri;
+                string address = uri != null ? uri.OriginalString : (hyperlink.ToolTip as string);
+                if (uri == null && !string.IsNullOrWhiteSpace(address)) Uri.TryCreate(address, UriKind.Absolute, out uri);
+                if (uri == null || string.IsNullOrWhiteSpace(uri.Scheme)) return null;
+                return new LinkTarget(string.IsNullOrEmpty(address) ? uri.OriginalString : address, uri, hyperlink);
+            }
+            var run = position.Parent as Run;
+            if (run == null) return null;
+            int offset = new TextRange(run.ContentStart, position).Text.Length;
+            string found = LinkPolicy.FindAutoLink(run.Text ?? "", offset);
+            if (found == null) return null;
+            Uri plainUri;
+            if (!Uri.TryCreate(found, UriKind.Absolute, out plainUri) || string.IsNullOrWhiteSpace(plainUri.Scheme)) return null;
+            return new LinkTarget(found, plainUri, null);
+        }
+        private static Hyperlink FindHyperlink(TextPointer position)
+        {
+            DependencyObject current = position == null ? null : position.Parent;
+            while (current != null)
+            {
+                var link = current as Hyperlink;
+                if (link != null) return link;
+                var content = current as FrameworkContentElement;
+                current = content != null && content.Parent != null ? content.Parent : LogicalTreeHelper.GetParent(current);
+            }
+            return null;
         }
         private void MarkdownKeyDown(object sender, KeyEventArgs e)
         {
@@ -157,11 +302,96 @@ namespace DeskPins.App
             var element = new Image { Source = image, Width = Math.Min(400, image.Width), Stretch = Stretch.Uniform };
             new InlineUIContainer(element, CaretPosition); CaretPosition = CaretPosition.GetNextInsertionPosition(LogicalDirection.Forward) ?? Document.ContentEnd;
         }
+        public static bool TryParseLinkAddress(string address, out Uri uri)
+        {
+            uri = null;
+            if (string.IsNullOrWhiteSpace(address)) return false;
+            if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out uri)) return false;
+            return !string.IsNullOrWhiteSpace(uri.Scheme);
+        }
         public void Link()
         {
-            if (IsReadOnly) return; string label = Ui.Ask("插入链接", "显示文字", Selection.Text); if (label == null) return;
-            string address = Ui.Ask("插入链接", "链接地址", "https://"); Uri uri; if (address == null) return; if (!Uri.TryCreate(address, UriKind.Absolute, out uri)) throw new ArgumentException("链接地址无效。");
-            Selection.Text = ""; var link = new Hyperlink(new Run(label), CaretPosition) { NavigateUri = uri }; CaretPosition = link.ElementEnd;
+            if (IsReadOnly) return;
+            string label = Selection.IsEmpty ? "" : Selection.Text;
+            string address = Ui.Ask("插入链接", "链接地址", "https://");
+            if (address == null) return;
+            Uri uri;
+            if (!TryParseLinkAddress(address, out uri)) throw new ArgumentException(Ui.Text("链接地址无效。"));
+            InsertLink(string.IsNullOrEmpty(label) ? uri.OriginalString : label, uri);
+        }
+        public Hyperlink InsertLink(string label, string address)
+        {
+            Uri uri;
+            if (!TryParseLinkAddress(address, out uri)) throw new ArgumentException(Ui.Text("链接地址无效。"));
+            return InsertLink(label, uri);
+        }
+        private Hyperlink InsertLink(string label, Uri uri)
+        {
+            if (IsReadOnly) return null;
+            BeginChange();
+            try
+            {
+                string text = string.IsNullOrEmpty(label) ? uri.OriginalString : label;
+                TextPointer insertAt = Selection.IsEmpty ? CaretPosition : Selection.Start;
+                if (!Selection.IsEmpty) Selection.Text = "";
+                CaretPosition = insertAt.GetInsertionPosition(LogicalDirection.Forward) ?? insertAt;
+                var link = new Hyperlink(new Run(text), CaretPosition) { NavigateUri = uri, ToolTip = uri.OriginalString };
+                CaretPosition = link.ElementEnd;
+                return link;
+            }
+            finally { EndChange(); }
+        }
+        private static string HyperlinkText(Hyperlink link) { return new TextRange(link.ContentStart, link.ContentEnd).Text; }
+        public void UpdateLink(Hyperlink link, string label, string address)
+        {
+            if (link == null || IsReadOnly) return;
+            Uri uri;
+            if (!TryParseLinkAddress(address, out uri)) throw new ArgumentException(Ui.Text("链接地址无效。"));
+            BeginChange();
+            try
+            {
+                link.NavigateUri = uri;
+                link.ToolTip = uri.OriginalString;
+                string replacement = label ?? "";
+                if (!string.Equals(HyperlinkText(link), replacement, StringComparison.Ordinal))
+                {
+                    link.Inlines.Clear();
+                    link.Inlines.Add(new Run(replacement));
+                }
+            }
+            finally { EndChange(); }
+            HideLinkTip();
+            var edited = LinkEdited;
+            if (edited != null) edited(this, EventArgs.Empty);
+            Focus();
+        }
+        public void EditLink(Hyperlink link)
+        {
+            if (link == null || IsReadOnly) return;
+            string address = link.NavigateUri != null ? link.NavigateUri.OriginalString : (link.ToolTip as string) ?? "";
+            var dialog = new LinkEditorWindow(HyperlinkText(link), address) { Owner = Window.GetWindow(this) };
+            if (dialog.ShowDialog() != true) return;
+            UpdateLink(link, dialog.LinkLabel, dialog.LinkAddress);
+        }
+        public void RemoveLink(Hyperlink link)
+        {
+            if (link == null || IsReadOnly) return;
+            var siblings = link.SiblingInlines;
+            if (siblings == null) return;
+            string text = HyperlinkText(link);
+            var run = new Run(text);
+            BeginChange();
+            try
+            {
+                siblings.InsertBefore(link, run);
+                siblings.Remove(link);
+                CaretPosition = run.ContentEnd;
+            }
+            finally { EndChange(); }
+            HideLinkTip();
+            var edited = LinkEdited;
+            if (edited != null) edited(this, EventArgs.Empty);
+            Focus();
         }
         public void Format(string action)
         {
@@ -301,13 +531,6 @@ namespace DeskPins.App
             if (offset < 0) return false;
             Selection.Select(starts[offset], ends[offset + term.Length - 1]); Focus(); return true;
         }
-        private void DoubleClick(object sender, MouseButtonEventArgs e)
-        {
-            var p = GetPositionFromPoint(e.GetPosition(this), true); if (p == null) return;
-            var next = p.GetPositionAtOffset(1, LogicalDirection.Forward); if (next == null) return; var r = new TextRange(p, next);
-            if (!LinksClickable) return;
-            var run = p.Parent as Run; if (run != null) { var match = Regex.Match(run.Text, @"(?:https?://|mailto:|file:///)[^\s<>]+", RegexOptions.IgnoreCase); if (match.Success) { Uri uri; if (Uri.TryCreate(match.Value, UriKind.Absolute, out uri)) { OpenLink(uri); e.Handled = true; } } }
-        }
         private TextRange CheckboxAt(Point point)
         {
             var position = GetPositionFromPoint(point, true);
@@ -335,6 +558,16 @@ namespace DeskPins.App
             Focus();
             return true;
         }
-        public static void OpenLink(Uri uri) { if (uri == null || !(new[] { "http", "https", "mailto", "file" }).Contains(uri.Scheme)) return; try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); } catch (Exception ex) { Ui.Error(ex); } }
+        public bool OpenLink(Uri uri)
+        {
+            if (uri == null) return false;
+            if (!LinkPolicy.IsAllowed(uri, CustomLinkSchemes))
+            {
+                Ui.Error(new InvalidOperationException(string.Format(Ui.Text("此链接协议不在允许列表中：{0}。可在 设置 → 内容 → 链接协议 中添加。"), uri.Scheme)));
+                return false;
+            }
+            try { Process.Start(new ProcessStartInfo(uri.OriginalString) { UseShellExecute = true }); return true; }
+            catch (Exception ex) { Ui.Error(ex); return false; }
+        }
     }
 }

@@ -22,7 +22,7 @@ namespace DeskPins.App
         {
             {"paste", "粘贴"}, {"copy", "复制"}, {"cut", "剪切"}, {"cycle", "切换到下一张便签"}, {"cycle-back", "切换到上一张便签"},
             {"new", "新建便签"}, {"new-color", "新建并沿用当前颜色"}, {"close", "关闭便签（可恢复）"}, {"delete", "永久删除便签"},
-            {"top", "切换置顶"}, {"title", "修改标题"}, {"lock", "锁定内容"}, {"roll", "卷起 / 展开"}, {"alarm", "设置闹钟"},
+            {"top", "切换置顶"}, {"title", "修改标题"}, {"lock", "锁定内容"}, {"roll", "卷起 / 展开"}, {"solo", "Solo"}, {"alarm", "设置闹钟"},
             {"sleep", "发送到休眠"}, {"repeat", "设置重复提醒"}, {"tomorrow", "明天唤醒"}, {"manage", "管理便签"}, {"settings", "应用设置"},
             {"save", "另存为"}, {"save-all", "立即保存全部便签"}, {"print", "打印"}, {"find", "查找文本"}, {"find-next", "查找下一个"},
             {"paste-plain", "粘贴纯文本"}, {"copy-plain", "复制纯文本"}, {"convert-image", "将空便签转换为图片"},
@@ -42,6 +42,8 @@ namespace DeskPins.App
         private int originalRetentionDays;
         private readonly Dictionary<string, SettingsFieldState> fields = new Dictionary<string, SettingsFieldState>(StringComparer.Ordinal);
         private readonly List<string> fieldOrder = new List<string>();
+        private readonly List<SettingsFieldState> linkSchemeFields = new List<SettingsFieldState>();
+        private int nextLinkSchemeKey;
         private TextBlock saveStatus;
         private string statusMessage = "";
         private int selectedStyle, shortcutTab;
@@ -256,6 +258,8 @@ namespace DeskPins.App
             SwitchRow(grid, "默认新建图片便签", settings.DefaultKind == NoteKind.Image, v => settings.DefaultKind = v ? NoteKind.Image : NoteKind.Text);
             AddRow(grid, "传输文件", FileRow("TransferFile", "DeskPins 传输文件|*.dpx", true));
             NumberControl(grid, "BackupHours", "自动备份间隔（小时，0=关闭）", settings.BackupHours, v => settings.BackupHours = v);
+            NumberControl(grid, "BackupRetentionDays", "自动备份保留上限（天）", settings.BackupRetentionDays, v => settings.BackupRetentionDays = v, 0, 36500, 70);
+            AddHintRow(grid, "超过保留天数的自动备份会在下次自动备份时清理；0 = 不清理。");
             AddSection(grid, "管理列表");
             SwitchRow(grid, "紧凑管理列表", settings.CompactList, v => settings.CompactList = v);
             panel.Children.Add(grid);
@@ -405,6 +409,9 @@ namespace DeskPins.App
             var grid = SettingsGrid();
             AddSection(grid, "文本便签");
             SwitchRow(grid, "文本中的链接可以点击", settings.LinksClickable, v => settings.LinksClickable = v);
+            AddRow(grid, "链接协议", BuildLinkSchemeList());
+            AddHintRow(grid, "自定义白名单：http、https、mailto、file 始终允许；在列表中新增其他协议名，例如 aki-ue-workbench。");
+            AddHintRow(grid, "按住 Ctrl 悬停链接会显示目标地址，Ctrl+左键打开；普通点击可编辑链接文字。");
             SwitchRow(grid, "插入复选框时额外留一个空格", settings.CheckboxTrailingSpace, v => settings.CheckboxTrailingSpace = v);
             SwitchRow(grid, "同时按下 Shift 和 Ctrl 切换文字方向", settings.ShiftCtrlDirection, v => settings.ShiftCtrlDirection = v);
             SwitchRow(grid, "Markdown 自动格式化", settings.MarkdownAutoFormat, v => settings.MarkdownAutoFormat = v);
@@ -629,7 +636,7 @@ namespace DeskPins.App
             if (new[] { "paste", "copy", "cut", "paste-plain", "copy-plain", "find", "find-next", "undo", "redo", "quote" }.Contains(action)) return "编辑与查找";
             if (new[] { "alarm", "sleep", "repeat", "tomorrow" }.Contains(action)) return "提醒与休眠";
             if (new[] { "transfer", "source", "send-many", "reply", "reply-secret" }.Contains(action)) return "发送与来源";
-            if (new[] { "size", "width", "width-left", "skin", "skin-reset", "top", "roll", "cycle", "cycle-back" }.Contains(action)) return "窗口与外观";
+            if (new[] { "size", "width", "width-left", "skin", "skin-reset", "top", "roll", "solo", "cycle", "cycle-back" }.Contains(action)) return "窗口与外观";
             return "便签与应用";
         }
 
@@ -985,10 +992,92 @@ namespace DeskPins.App
             BuildWindow();
         }
 
+        private SettingsFieldState AddLinkSchemeField(string raw)
+        {
+            var field = new SettingsFieldState { Key = "LinkScheme." + (nextLinkSchemeKey++), Label = "链接协议", Category = 3, Raw = raw ?? "" };
+            field.Validate = value => ValidateLinkScheme(field, value);
+            field.Apply = value => ApplyLinkSchemeFields();
+            linkSchemeFields.Add(field);
+            AddField(field);
+            return field;
+        }
+
+        private string ValidateLinkScheme(SettingsFieldState field, string raw)
+        {
+            string scheme = LinkPolicy.NormalizeScheme(raw);
+            if (string.IsNullOrEmpty(scheme)) return Ui.Text("协议名不能为空。");
+            if (!LinkPolicy.IsValidScheme(scheme)) return string.Format(Ui.Text("协议名无效：{0}。协议名只能包含字母、数字、+、-、.，且以字母开头。"), (raw ?? "").Trim());
+            if (linkSchemeFields.Any(other => !ReferenceEquals(other, field) && string.Equals(LinkPolicy.NormalizeScheme(other.Raw), scheme, StringComparison.OrdinalIgnoreCase)))
+                return string.Format(Ui.Text("协议名重复：{0}。"), scheme);
+            return null;
+        }
+
+        private void ApplyLinkSchemeFields()
+        {
+            var list = new List<string>();
+            foreach (var field in linkSchemeFields)
+            {
+                string scheme = LinkPolicy.NormalizeScheme(field.Raw);
+                if (LinkPolicy.IsValidScheme(scheme) && !list.Contains(scheme)) list.Add(scheme);
+            }
+            settings.CustomLinkSchemes = list;
+        }
+
+        private FrameworkElement BuildLinkSchemeList()
+        {
+            var panel = new StackPanel();
+            if (linkSchemeFields.Count == 0)
+            {
+                panel.Children.Add(new TextBlock { Text = Ui.Text("尚未添加自定义协议。"), Foreground = UiTheme.Muted, FontSize = 12, Margin = new Thickness(2, 0, 2, 6), TextWrapping = TextWrapping.Wrap });
+            }
+            for (int i = 0; i < linkSchemeFields.Count; i++)
+            {
+                var field = linkSchemeFields[i];
+                var row = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 2) };
+                var box = new TextBox { MinWidth = 180, MinHeight = 30, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 3, 6, 3) };
+                BindField(box, field);
+                AutomationProperties.SetName(box, Ui.Text("链接协议") + " " + (i + 1));
+                var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiTheme.Danger, FontSize = 12, Margin = new Thickness(2, 2, 2, 0) };
+                var refresh = field.RefreshFeedback;
+                field.RefreshFeedback = () =>
+                {
+                    if (refresh != null) refresh();
+                    error.Text = field.Error ?? "";
+                    error.Visibility = string.IsNullOrEmpty(field.Error) ? Visibility.Collapsed : Visibility.Visible;
+                };
+                var delete = Ui.Button("删除", () =>
+                {
+                    linkSchemeFields.Remove(field);
+                    fields.Remove(field.Key);
+                    fieldOrder.Remove(field.Key);
+                    field.Control = null;
+                    field.RefreshFeedback = null;
+                    ApplyLinkSchemeFields();
+                    ShowPage();
+                });
+                delete.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(delete, Dock.Right); row.Children.Add(delete);
+                row.Children.Add(box);
+                var column = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
+                column.Children.Add(row); column.Children.Add(error);
+                panel.Children.Add(column);
+                box.TextChanged += (s, e) => { foreach (var other in linkSchemeFields) if (!ReferenceEquals(other, field) && other.Control != null) other.Check(); };
+                field.RefreshFeedback();
+            }
+            var add = Ui.Button("新增协议", () =>
+            {
+                var field = AddLinkSchemeField("");
+                LocateField(field);
+            });
+            add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(0, 2, 2, 0);
+            panel.Children.Add(add);
+            return panel;
+        }
+
         private void InitializeFields()
         {
             fields.Clear(); fieldOrder.Clear();
             RegisterNumber("BackupHours", "自动备份间隔（小时，0=关闭）", 0, settings.BackupHours, v => settings.BackupHours = v, 0, int.MaxValue);
+            RegisterNumber("BackupRetentionDays", "自动备份保留上限（天）", 0, settings.BackupRetentionDays, v => settings.BackupRetentionDays = v, 0, 36500);
             RegisterNumber("ClosedRetentionDays", "自动永久删除 Closed 便签（保留天数）", 8, settings.ClosedRetentionDays, v => settings.ClosedRetentionDays = v, 0, int.MaxValue);
             RegisterNumber("SnapDistance", "吸附距离", 1, settings.SnapDistance, v => settings.SnapDistance = v, 0, 100);
             RegisterNumber("SnapGap", "吸附间隙", 1, settings.SnapGap, v => settings.SnapGap = v, 0, 100);
@@ -1009,6 +1098,9 @@ namespace DeskPins.App
             RegisterText("SmtpFrom", "发件人地址", 6, settings.SmtpFrom, v => settings.SmtpFrom = v);
             RegisterText("SkinPath", "皮肤文件名", 2, settings.SkinPath, v => settings.SkinPath = v);
             fields["SkinPath"].Validate = raw => { try { if (!string.IsNullOrWhiteSpace(raw)) host.ValidateSkin(raw.Trim()); return null; } catch (Exception ex) { return ex.Message; } };
+            linkSchemeFields.Clear();
+            nextLinkSchemeKey = 0;
+            foreach (var scheme in LinkPolicy.NormalizeSchemes(settings.CustomLinkSchemes)) AddLinkSchemeField(scheme);
             RegisterText("Language", "界面语言", 0, settings.Language, v => settings.Language = v);
             fields["Language"].Validate = raw => { try { Ui.ValidateLanguage(raw); return null; } catch (Exception ex) { return ex.Message; } };
             RegisterText("DataDirectory", "下次启动目录", 8, pendingDataDirectory, v => pendingDataDirectory = v);

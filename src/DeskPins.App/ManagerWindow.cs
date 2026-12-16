@@ -220,7 +220,7 @@ namespace DeskPins.App
             listSplitter.DragCompleted += (s, e) => SavePaneWidths();
             Grid.SetColumn(listSplitter, 3); workspace.Children.Add(listSplitter);
 
-            previewHost = new Border { Background = UiTheme.Surface, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(22, 18, 22, 14), Visibility = Visibility.Collapsed };
+            previewHost = new Border { Background = UiTheme.Surface, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(22, 18, 22, 8), Visibility = Visibility.Collapsed };
             preview = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
             previewHost.Child = preview;
             homeView = new ScrollViewer { Background = UiTheme.Surface, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Visibility = Visibility.Collapsed };
@@ -712,13 +712,17 @@ namespace DeskPins.App
                 inlineTitleHost = titleHost;
                 DockPanel.SetDock(titleHost, Dock.Top); panel.Children.Add(titleHost);
                 var folder = host.Library.Catalog.Folders.FirstOrDefault(f => f.Id == n.FolderId);
-                var folderLine = folder == null ? "" : Ui.Text("文件夹") + ": " + host.FolderPath(folder) + "\n";
-                var infoRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+                var infoParts = new List<string>();
+                if (folder != null) infoParts.Add(Ui.Text("文件夹") + ": " + host.FolderPath(folder));
+                infoParts.Add(Ui.StateText(n.State) + " · " + Ui.Text("修改时间") + " " + n.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+                string tagLine = string.Join(" / ", n.Tags.Select(id => host.Library.Catalog.Tags.FirstOrDefault(t => t.Id == id)?.Name).Where(name => name != null));
+                if (!string.IsNullOrEmpty(tagLine)) infoParts.Add(tagLine);
+                var infoRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
                 infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var info = new TextBlock { Text = folderLine + Ui.StateText(n.State) + " · " + Ui.Text("修改时间") + " " + n.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "\n" + string.Join(" / ", n.Tags.Select(id => host.Library.Catalog.Tags.FirstOrDefault(t => t.Id == id)?.Name).Where(name => name != null)), Foreground = UiTheme.Muted, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
+                var info = new TextBlock { Text = string.Join("\n", infoParts), Foreground = UiTheme.Muted, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(info, 0); infoRow.Children.Add(info);
-                var previewActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 0, 0) };
+                var previewActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
                 previewActions.Children.Add(IconButton(IconRetry, "重试保存", SaveEditor));
                 previewActions.Children.Add(IconButton(IconRename, "设置标题…", () => EditNoteTitle(n)));
                 previewActions.Children.Add(IconButton(IconInfo, "属性…", () => NotePropertiesWindow.Show(host, n, this)));
@@ -727,13 +731,14 @@ namespace DeskPins.App
                 if (n.Attachment != null) previewActions.Children.Add(IconButton(IconAttach, "设置附着…", () => new AttachWindow(host, n) { Owner = this }.ShowDialog()));
                 Grid.SetColumn(previewActions, 1); infoRow.Children.Add(previewActions);
                 DockPanel.SetDock(infoRow, Dock.Top); panel.Children.Add(infoRow);
-                saveFeedback = new TextBlock { Text = Ui.Text(n.Kind == NoteKind.Text ? "正文可编辑，停止输入后自动保存。" : "图片仅预览；在桌面便签中编辑图片。"), Foreground = UiTheme.Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 10) };
-                DockPanel.SetDock(saveFeedback, Dock.Top); panel.Children.Add(saveFeedback);
+                saveFeedback = new TextBlock { Text = Ui.Text(n.Kind == NoteKind.Text ? "正文可编辑，停止输入后自动保存。" : "图片仅预览；在桌面便签中编辑图片。"), Foreground = UiTheme.Muted, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+                DockPanel.SetDock(saveFeedback, Dock.Bottom); panel.Children.Add(saveFeedback);
                 if (n.Kind == NoteKind.Text)
                 {
-                    editor = new TextEditor { LinksClickable = host.Library.Catalog.Settings.LinksClickable, CheckboxTrailingSpace = host.Library.Catalog.Settings.CheckboxTrailingSpace, MarkdownAutoFormat = host.Library.Catalog.Settings.MarkdownAutoFormat };
+                    editor = new TextEditor { LinksClickable = host.Library.Catalog.Settings.LinksClickable, CustomLinkSchemes = host.Library.Catalog.Settings.CustomLinkSchemes, CheckboxTrailingSpace = host.Library.Catalog.Settings.CheckboxTrailingSpace, MarkdownAutoFormat = host.Library.Catalog.Settings.MarkdownAutoFormat };
                     editor.Read(n); editor.Background = Ui.Brush(n.Color);
                     editor.TextChanged += (s, e) => { if (!loading) QueueEditorSave(); };
+                    editor.LinkEdited += (s, e) => { if (!loading) QueueEditorSave(); };
                     // 与桌面便签一致：在选区内右键先保留选区，再打开同一套正文菜单。
                     editor.PreviewMouseRightButtonDown += (s, e) => { if (editor.Selection.IsEmpty) return; var position = editor.GetPositionFromPoint(e.GetPosition(editor), true); if (position != null && editor.Selection.Start.CompareTo(position) <= 0 && editor.Selection.End.CompareTo(position) >= 0) e.Handled = true; };
                     editor.PreviewMouseRightButtonUp += (s, e) => { var menu = TextMenu(); menu.PlacementTarget = editor; menu.IsOpen = true; e.Handled = true; };
@@ -836,6 +841,15 @@ namespace DeskPins.App
             saveTimer.Stop(); saveTimer.Start();
         }
         public void FlushPending(Note note = null) { if (note == null || editing?.Id == note.Id) SaveEditor(); }
+        public void RefreshEditorSettings()
+        {
+            if (editor == null) return;
+            var s = host.Library.Catalog.Settings;
+            editor.LinksClickable = s.LinksClickable;
+            editor.CustomLinkSchemes = s.CustomLinkSchemes;
+            editor.CheckboxTrailingSpace = s.CheckboxTrailingSpace;
+            editor.MarkdownAutoFormat = s.MarkdownAutoFormat;
+        }
         private void EditNoteTitle(Note note)
         {
             if (note == null) return;
@@ -906,7 +920,9 @@ namespace DeskPins.App
             m.Items.Add(Ui.Item(batch("恢复到桌面"), RestoreSelected, enabled: selected.Any(n => n.State != NoteState.Desktop)));
             m.Items.Add(Ui.Item(batch("关闭便签（可恢复）"), CloseSelected, enabled: selected.Any(n => n.State != NoteState.Closed)));
             m.Items.Add(Ui.Item(batch("收藏"), () => Each(n => host.Library.Move(n, NoteState.Stored)), enabled: any));
-            m.Items.Add(Ui.Item(batch("分离附着"), () => Each(n => { n.Attachment = null; host.Library.Save(n); }), enabled: selected.Any(n => n.Attachment != null)));
+            m.Items.Add(Ui.Item(batch("Detach"), () => Each(n => { n.Attachment = null; host.Library.Save(n); }), enabled: selected.Any(n => n.Attachment != null)));
+            var desktopSelected = selected.Where(n => n.State == NoteState.Desktop).ToArray();
+            m.Items.Add(Ui.Item("合并为标签组", () => { try { host.CreateTabGroup(desktopSelected); Refresh(); } catch (Exception ex) { Ui.Error(ex, this); } }, enabled: desktopSelected.Length >= 2));
             m.Items.Add(new Separator());
             m.Items.Add(Ui.Item(batch("复制"), () => Each(n => { host.FlushNote(n); host.Library.Copy(n); }), enabled: any));
             m.Items.Add(Ui.Item(batch("标签…"), () => host.AssignTags(Selected()), enabled: any));

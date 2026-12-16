@@ -15,10 +15,10 @@
 
 ## 3. 重点链路
 
-- 计时器按最近到期时间唤醒，不做秒级常驻轮询；系统恢复事件重新计算错过的提醒。附着使用 WinEvent hook 与 180 ms 合并。
+- 计时器按最近到期时间唤醒，不做秒级常驻轮询；系统恢复事件重新计算错过的提醒。附着使用 WinEvent object hook + EVENT_SYSTEM_FOREGROUND hook 与 180 ms 合并。UpdateAttachments 记录最近一次非 DeskPins 的前台窗口 lastExternalForeground，并只对 Native.Windows() 中 Handle 等于该活跃目标的窗口做通配符匹配；因此目标未激活、最小化、隐藏或关闭时 attachedVisible 不包含便签，NoteEligible 会隐藏窗口；焦点切到 DeskPins 自身窗口时保留 lastExternalForeground，避免点击附着便签或打开管理器导致便签立即消失。AttachWindow 列表通过搜索框按标题 / 类名过滤，Relative 模式基于当前活跃目标窗口重算偏移。OwnsWindow 必须把当前进程的所有窗口（包含 AttachWindow / LinkEditorWindow 等对话框和 Timed 弹框）视为自有窗口，可用 Native.IsOwnProcessWindow 按 PID 判断；否则打开附着对话框时对话框句柄会顶替 lastExternalForeground，附着便签立即隐藏并使对话框内的“分离”也无法完成。已附着便签的右键菜单在“修改附着…”下直接提供 Detach 项，点击即事务清空 Attachment 并 UpdateAttachments，不必进入对话框。
 - 系统注销 / 关机：AppHost 的隐藏 HwndSource 与每个 NoteWindow 都监听 `WM_QUERYENDSESSION` / `WM_ENDSESSION`；查询阶段只置 `SessionEnding` 并 FlushAll + SaveCatalog，确认结束阶段在 Dispatcher 上 Exit，取消阶段清除标志。会话结束期间的窗口 Closing 只保存，不调用 CloseNotes。
 - AppHost.ToggleAll / ShowAllNotes 共用 visibilityChanging 重入保护。隐藏关闭活动便签时，下一张便签的 Activated 不会借 ClickMakesVisible 撤销本次隐藏。
-- 全局隐藏时，`Sync` 把符合显示条件的 `NoteWindow` 移入 `hiddenWindows` 缓存并 `Hide()`，复显时移回 `Windows` 直接 `Show()`；`Windows` 仍只包含当前可见窗口。状态变化 / 删除由 `Sync` 清理缓存，语言切换、恢复备份和退出需同时处理缓存。
+- 全局隐藏时，`Sync` 把符合显示条件的 `NoteWindow` 移入 `hiddenWindows` 缓存并 `Hide()`，复显时移回 `Windows` 直接 `Show()`；`Windows` 仍只包含当前可见窗口。状态变化 / 删除由 `Sync` 清理缓存，语言切换、恢复备份和退出需同时处理缓存。没有可见便签但仍有 Stack 时，`Sync` 会在全局显示状态下显示 `StackDockWindow` 并调用 `Native.RaiseNoActivate(stackDock)` 前置，避免“显示 / 隐藏全部便签”快捷键只露出空桌面；存在可见便签时不额外抢前置，保持聚焦便签触发 `BringStacksForward` 的原有行为。
 
 ## 4. 接口契约
 

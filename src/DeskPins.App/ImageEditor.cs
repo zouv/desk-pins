@@ -81,6 +81,7 @@ namespace DeskPins.App
         private Point Position(MouseEventArgs e) { var p = e.GetPosition(this); return ClampPosition(new Point(p.X / Scale, p.Y / Scale)); }
         private void Down(object s, MouseButtonEventArgs e)
         {
+            if (image == null) return;
             Focus(); if (Locked) return; start = last = Position(e); if (pasted != null) { Remember(); var source = pasted; pasted = null; Draw(d => d.DrawImage(source, start)); return; }
             if (Tool == ImageTool.Eyedropper) { byte[] p = new byte[4]; image.CopyPixels(new Int32Rect((int)start.X, (int)start.Y, 1, 1), p, 4, 0); PenColor = Color.FromArgb(p[3], p[2], p[1], p[0]); return; }
             if (Tool == ImageTool.Fill) { Remember(); Flood(start); return; }

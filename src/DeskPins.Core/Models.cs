@@ -29,7 +29,8 @@ namespace DeskPins.Core
         [DataMember] public string Color = "#FFFFB4", Foreground = "#000000", FontName = "Verdana";
         [DataMember] public double FontSize = 10, Opacity = 1;
         [DataMember] public bool Topmost, Rolled, Locked, Ghost, Secret, Scrollbar, Stand, Encrypted;
-        [DataMember] public string FolderId = "", StackId = "", RecurrenceSourceId = "", Source = "", SkinPath = "";
+        [DataMember] public string FolderId = "", StackId = "", TabGroupId = "", RecurrenceSourceId = "", Source = "", SkinPath = "";
+        [DataMember] public int TabOrder;
         [DataMember] public int SourcePort = 52673;
         [DataMember] public List<string> Tags = new List<string>();
         [DataMember] public DateTime? AlarmUtc, WakeUtc;
@@ -113,10 +114,10 @@ namespace DeskPins.Core
     [DataContract]
     public sealed class Settings
     {
-        [DataMember] public int Version = 4;
+        [DataMember] public int Version = 5;
         [DataMember] public bool Snap = true, DoubleClickRoll = true, PreventDuplicates = true;
         [DataMember] public bool AlarmFlash = true, AlarmJiggle, AlarmLoop, Networking, UseDns, EmailEnabled, AutoStart, CompactList;
-        [DataMember] public int SnoozeMinutes = 5, NetworkPort = 52673, SmtpPort = 587, BackupHours = 24, ClosedRetentionDays = 0;
+        [DataMember] public int SnoozeMinutes = 5, NetworkPort = 52673, SmtpPort = 587, BackupHours = 24, BackupRetentionDays = 100, ClosedRetentionDays = 0;
         [DataMember] public bool SmtpSsl = true;
         [DataMember] public string AlarmSound = "", WakeSound = "", SmtpHost = "", SmtpUser = "", SmtpSecret = "", SmtpFrom = "";
         [DataMember] public string GlobalNewKey = "", GlobalToggleKey = "", GlobalManageKey = "", TransferFile = "", SkinPath = "", Language = "zh-CN";
@@ -141,6 +142,8 @@ namespace DeskPins.Core
         [DataMember] public List<string> SearchTagFilter = new List<string>();
         [DataMember] public bool ShowShadow = true;
         [DataMember] public bool LinksClickable = true, CheckboxTrailingSpace = true, ShiftCtrlDirection = true;
+        // 除内置 http / https / mailto / file 外，用户显式允许点击打开的自定义链接协议。
+        [DataMember] public List<string> CustomLinkSchemes = new List<string>();
         [DataMember] public string ScreenGrabUi = "Hole in white overlay", ImageSaveType = "PNG";
         [DataMember] public int ImageUndoLevels = 5;
         [DataMember] public List<string> HighlightColors = new List<string>();
@@ -178,6 +181,7 @@ namespace DeskPins.Core
             if (LastBackupUtc == DateTime.MinValue) LastBackupUtc = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
             if (SearchTagFilter == null) SearchTagFilter = new List<string>();
             SearchTagFilter.RemoveAll(string.IsNullOrEmpty);
+            CustomLinkSchemes = LinkPolicy.NormalizeSchemes(CustomLinkSchemes);
             if (string.IsNullOrWhiteSpace(Language)) Language = "zh-CN";
             if (HighlightColors == null) HighlightColors = new List<string>();
             while (HighlightColors.Count < 7) HighlightColors.Add(new[] { "#FFFF00", "#FF00FF", "#FFC000", "#00FF00", "#00FFFF", "#FF6600", "#CC99FF" }[HighlightColors.Count]);
@@ -226,6 +230,13 @@ namespace DeskPins.Core
                 MarkdownAutoFormat = true;
                 Version = 4;
             }
+            if (Version < 5)
+            {
+                // 旧目录没有自动备份保留上限字段；反序列化会得到 0，这里补默认 100 天。
+                BackupRetentionDays = 100;
+                Version = 5;
+            }
+            if (BackupRetentionDays < 0) BackupRetentionDays = 100;
             foreach (var style in Styles) if (style.TabWidth <= 0) style.TabWidth = 50;
         }
     }
@@ -240,9 +251,11 @@ namespace DeskPins.Core
         [DataMember] public int NextNoteNumber = 1;
         [DataMember] public double StackDockLeft = 40, StackDockTop = 40, StackDockWidth = 170;
         [DataMember] public bool StackDockTopmost, StackDockMinimal;
+        [DataMember] public Dictionary<string, string> TabGroupActive = new Dictionary<string, string>();
         public void Normalize()
         {
             if (Settings == null) Settings = new Settings(); Settings.Normalize(); if (Folders == null) Folders = new List<Folder>(); if (Stacks == null) Stacks = new List<NoteStack>(); if (Tags == null) Tags = new List<Tag>(); if (NextNoteNumber < 1) NextNoteNumber = 1;
+            if (TabGroupActive == null) TabGroupActive = new Dictionary<string, string>();
             var assigned = new HashSet<string>(Stacks.Where(s => !string.IsNullOrEmpty(s.Color) && s.Color != "#FFFFB4").Select(s => s.Color));
             foreach (var stack in Stacks)
             {

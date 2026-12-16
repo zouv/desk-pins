@@ -394,7 +394,7 @@ namespace DeskPins.App
                 var hyperlink = new Hyperlink();
                 AddInlines(hyperlink.Inlines, link, baseFontSize);
                 if (hyperlink.Inlines.Count == 0) hyperlink.Inlines.Add(new Run(link.Url ?? ""));
-                Uri uri; if (!string.IsNullOrWhiteSpace(link.Url) && Uri.TryCreate(link.Url, UriKind.Absolute, out uri) && Allowed(uri)) hyperlink.NavigateUri = uri;
+                Uri uri; if (!string.IsNullOrWhiteSpace(link.Url) && Uri.TryCreate(link.Url, UriKind.Absolute, out uri) && !string.IsNullOrEmpty(uri.Scheme)) hyperlink.NavigateUri = uri;
                 if (!string.IsNullOrWhiteSpace(link.Url)) hyperlink.ToolTip = link.Url;
                 return hyperlink;
             }
@@ -402,7 +402,7 @@ namespace DeskPins.App
             if (auto != null)
             {
                 var hyperlink = new Hyperlink(new Run(auto.Url ?? ""));
-                Uri uri; if (!string.IsNullOrWhiteSpace(auto.Url) && Uri.TryCreate(auto.IsEmail ? "mailto:" + auto.Url : auto.Url, UriKind.Absolute, out uri) && Allowed(uri)) hyperlink.NavigateUri = uri;
+                Uri uri; if (!string.IsNullOrWhiteSpace(auto.Url) && Uri.TryCreate(auto.IsEmail ? "mailto:" + auto.Url : auto.Url, UriKind.Absolute, out uri) && !string.IsNullOrEmpty(uri.Scheme)) hyperlink.NavigateUri = uri;
                 hyperlink.ToolTip = auto.Url;
                 return hyperlink;
             }
@@ -419,6 +419,5 @@ namespace DeskPins.App
             return new Run("");
         }
 
-        private static bool Allowed(Uri uri) { return uri != null && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeMailto || uri.Scheme == Uri.UriSchemeFile); }
     }
 }

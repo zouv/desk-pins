@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DeskPins.Core;
 
 namespace DeskPins.App
@@ -165,19 +167,41 @@ namespace DeskPins.App
             menu.Items.Add(topmostItem); ContextMenu = menu;
             ApplyDarkMenu(menu);
             SourceInitialized += (s, e) => Native.ToolWindow(this);
+            Closed += (s, e) => { if (persistTimer != null) persistTimer.Stop(); };
             Refresh();
         }
+        private string lastSignature;
+        private double lastTabsWidth;
+        private readonly Dictionary<string, Action> tabVisuals = new Dictionary<string, Action>();
+        private DispatcherTimer persistTimer;
+        private bool syncQueued;
         public void Refresh()
         {
             var catalog = host.Library.Catalog;
-            tabs.Children.Clear();
-            double tabsWidth = 0;
-            foreach (var stack in catalog.Stacks)
+            string signature = (catalog.StackDockMinimal ? "m" : "n") + "|" + string.Join(";", catalog.Stacks.Select(s =>
+                s.Id + ":" + s.Name + ":" + s.Color + ":" + host.Library.Notes.Values.Count(n => n.StackId == s.Id)));
+            double tabsWidth = lastTabsWidth;
+            if (signature != lastSignature || tabs.Children.Count != catalog.Stacks.Count)
             {
-                var tab = BuildTab(stack);
-                tabs.Children.Add(tab);
-                tab.Measure(new Size(double.PositiveInfinity, BarHeight));
-                tabsWidth += tab.DesiredSize.Width;
+                tabs.Children.Clear(); tabVisuals.Clear();
+                tabsWidth = 0;
+                foreach (var stack in catalog.Stacks)
+                {
+                    var tab = BuildTab(stack);
+                    tabs.Children.Add(tab);
+                    tab.Measure(new Size(double.PositiveInfinity, BarHeight));
+                    tabsWidth += tab.DesiredSize.Width;
+                }
+                lastSignature = signature;
+                lastTabsWidth = tabsWidth;
+            }
+            else
+            {
+                foreach (var stack in catalog.Stacks)
+                {
+                    Action apply;
+                    if (tabVisuals.TryGetValue(stack.Id, out apply)) apply();
+                }
             }
             Topmost = catalog.StackDockTopmost;
             topmostItem.IsChecked = catalog.StackDockTopmost;
@@ -197,14 +221,16 @@ namespace DeskPins.App
         {
             if (moving) return;
             double desired = Math.Max(40, PinWidth + tabsWidth + GripWidth + 2);
-            Height = BarHeight;
             var catalog = host.Library.Catalog;
             // 首次用保存的位置；之后沿用当前 Left/Top，避免笔记自动保存触发 Refresh 时把面板拉回旧位置。
             double left = positioned ? Left : catalog.StackDockLeft, top = positioned ? Top : catalog.StackDockTop;
             // Native.Clamp 的宽度下限是 100；用 100 计算屏幕位置后仍按实际内容收窄，极简模式才能保持短条。
-            var position = Native.Clamp(new Rect(left, top, Math.Max(100, desired), Height));
-            Left = position.Left; Top = position.Top;
-            Width = Math.Min(desired, Math.Max(40, position.Width)); Height = position.Height;
+            var position = Native.Clamp(new Rect(left, top, Math.Max(100, desired), BarHeight));
+            double width = Math.Min(desired, Math.Max(40, position.Width));
+            if (double.IsNaN(Left) || Math.Abs(Left - position.Left) > .01) Left = position.Left;
+            if (double.IsNaN(Top) || Math.Abs(Top - position.Top) > .01) Top = position.Top;
+            if (double.IsNaN(Width) || Math.Abs(Width - width) > .01) Width = width;
+            if (double.IsNaN(Height) || Math.Abs(Height - position.Height) > .01) Height = position.Height;
             positioned = true;
         }
         private void MoveBar()
@@ -220,7 +246,24 @@ namespace DeskPins.App
             Topmost = c.StackDockTopmost; topmostItem.IsChecked = c.StackDockTopmost;
             UpdatePinIndicator(); host.Library.SaveCatalog();
         }
-        private void Toggle(NoteStack stack) { stack.Expanded = !stack.Expanded; host.Library.SaveCatalog(); Refresh(); }
+        private void Toggle(NoteStack stack)
+        {
+            stack.Expanded = !stack.Expanded;
+            Action apply;
+            if (tabVisuals.TryGetValue(stack.Id, out apply)) apply();
+            // 先把页签视觉反馈交给下一帧渲染，再在后台优先级同步便签窗口，避免展开大堆叠时点击无反馈。
+            if (!syncQueued)
+            {
+                syncQueued = true;
+                Dispatcher.BeginInvoke(new Action(() => { syncQueued = false; host.Sync(); }), DispatcherPriority.Background);
+            }
+            if (persistTimer == null)
+            {
+                persistTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+                persistTimer.Tick += (s, e) => { persistTimer.Stop(); host.Library.SaveCatalog(); };
+            }
+            persistTimer.Stop(); persistTimer.Start();
+        }
         // 拖动页签落到另一个页签上时按左右半区插入；落到底板空白处则移到末尾。
         private NoteStack DraggedStack(DragEventArgs e)
         {
@@ -317,17 +360,30 @@ namespace DeskPins.App
         {
             var minimal = host.Library.Catalog.StackDockMinimal;
             var count = host.Library.Notes.Values.Count(n => n.StackId == stack.Id);
-            var selected = SystemParameters.HighContrast && stack.Expanded ? SystemColors.HighlightTextBrush : null;
             var swatch = new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(2), Background = Ui.Brush(stack.Color), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
-            var title = new TextBlock { Text = stack.Name, FontSize = 12, Foreground = selected ?? TabForeground(), FontWeight = stack.Expanded ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0), MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = minimal ? Visibility.Collapsed : Visibility.Visible };
-            var badge = new TextBlock { Text = count.ToString(), FontSize = 10, Foreground = selected ?? TabMutedForeground(), FontWeight = stack.Expanded ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 6, 0) };
+            var title = new TextBlock { Text = stack.Name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0), MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis, Visibility = minimal ? Visibility.Collapsed : Visibility.Visible };
+            var badge = new TextBlock { Text = count.ToString(), FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 6, 0) };
             var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             content.Children.Add(swatch); content.Children.Add(title); content.Children.Add(badge);
-            var rest = stack.Expanded ? (SystemParameters.HighContrast ? SystemColors.HighlightBrush : Ui.Brush(TintHex(stack.Color, .24))) : System.Windows.Media.Brushes.Transparent;
-            var hover = stack.Expanded ? (SystemParameters.HighContrast ? SystemColors.HighlightBrush : Ui.Brush(TintHex(stack.Color, .36))) : (SystemParameters.HighContrast ? SystemColors.WindowBrush : Ui.Brush(UiTheme.DarkBarHover));
-            var tab = new Border { Height = TabHeight, Margin = new Thickness(2, 0, 2, 0), CornerRadius = new CornerRadius(3), Background = rest, Cursor = Cursors.Hand, Child = content, AllowDrop = true, ToolTip = stack.Name + " · " + count + " " + Ui.Text("张便签") };
-            tab.MouseEnter += (s, e) => tab.Background = hover;
-            tab.MouseLeave += (s, e) => tab.Background = rest;
+            var tab = new Border { Height = TabHeight, Margin = new Thickness(2, 0, 2, 0), CornerRadius = new CornerRadius(3), Cursor = Cursors.Hand, Child = content, AllowDrop = true };
+            bool hovered = false;
+            Brush rest = Brushes.Transparent, hover = Brushes.Transparent;
+            Action applyVisual = () =>
+            {
+                var selected = SystemParameters.HighContrast && stack.Expanded ? SystemColors.HighlightTextBrush : null;
+                title.Foreground = selected ?? TabForeground();
+                badge.Foreground = selected ?? TabMutedForeground();
+                title.FontWeight = stack.Expanded ? FontWeights.SemiBold : FontWeights.Normal;
+                badge.FontWeight = stack.Expanded ? FontWeights.SemiBold : FontWeights.Normal;
+                rest = stack.Expanded ? (SystemParameters.HighContrast ? SystemColors.HighlightBrush : Ui.Brush(TintHex(stack.Color, .24))) : Brushes.Transparent;
+                hover = stack.Expanded ? (SystemParameters.HighContrast ? SystemColors.HighlightBrush : Ui.Brush(TintHex(stack.Color, .36))) : (SystemParameters.HighContrast ? SystemColors.WindowBrush : Ui.Brush(UiTheme.DarkBarHover));
+                tab.Background = hovered ? hover : rest;
+                tab.ToolTip = stack.Name + " · " + host.Library.Notes.Values.Count(n => n.StackId == stack.Id) + " " + Ui.Text("张便签");
+            };
+            tabVisuals[stack.Id] = applyVisual;
+            applyVisual();
+            tab.MouseEnter += (s, e) => { hovered = true; tab.Background = hover; };
+            tab.MouseLeave += (s, e) => { hovered = false; tab.Background = rest; };
             Point start = new Point(); bool pressed = false, dragged = false;
             tab.MouseLeftButtonDown += (s, e) => { if (e.ChangedButton != MouseButton.Left) return; pressed = true; dragged = false; start = e.GetPosition(this); tab.CaptureMouse(); };
             tab.MouseMove += (s, e) =>

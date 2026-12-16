@@ -88,7 +88,19 @@ namespace DeskPins.App
             var m = new MenuItem { Header = Text(text), InputGestureText = shortcut, IsCheckable = check.HasValue, IsChecked = check ?? false, IsEnabled = enabled };
             m.Click += (s, e) => { e.Handled = true; try { click(); } catch (Exception ex) { Error(ex, Window.GetWindow(m)); } }; return m;
         }
-        public static MenuItem Sub(string text, params object[] items) { var m = new MenuItem { Header = Text(text) }; foreach (var i in items) m.Items.Add(i); return m; }
+        public static MenuItem Sub(string text, params object[] items)
+        {
+            var m = new MenuItem { Header = Text(text) };
+            foreach (var i in items) m.Items.Add(i);
+            // 默认 WPF 子菜单 Popup 使用 HorizontalOffset=-2 让右侧展开时轻微压住父菜单；翻转到左侧时同方向偏移会留下缝隙，
+            // 鼠标穿过缝隙容易触发菜单关闭。子菜单打开时把水平偏移归零，左右两侧都贴紧父菜单。
+            m.SubmenuOpened += (s, e) =>
+            {
+                var popup = m.Template == null ? null : m.Template.FindName("PART_Popup", m) as System.Windows.Controls.Primitives.Popup;
+                if (popup != null) popup.HorizontalOffset = 0;
+            };
+            return m;
+        }
         public static void Error(Exception ex, Window owner = null) { owner = owner ?? ActiveWindow(); if (owner != null && owner.IsVisible) MessageBox.Show(owner, Text(ex.Message), "DeskPins", MessageBoxButton.OK, MessageBoxImage.Warning); else MessageBox.Show(Text(ex.Message), "DeskPins", MessageBoxButton.OK, MessageBoxImage.Warning); }
         public static string Ask(string title, string label, string initial = "", bool password = false, Window owner = null)
         {

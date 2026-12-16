@@ -285,7 +285,7 @@ namespace DeskPins.App
             {
                 var stack = item as NoteStack;
                 var note = host.New();
-                if (stack != null) { stack.Expanded = true; note.StackId = stack.Id; host.Library.Save(note); host.Library.SaveCatalog(); }
+                if (stack != null) { stack.Expanded = true; note.StackId = stack.Id; host.Library.Save(note); host.Library.SaveCatalog(); host.Sync(); }
                 Refresh(); SelectNoteInList(note.Id);
             }
             else if (category == 9)

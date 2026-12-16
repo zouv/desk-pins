@@ -20,6 +20,10 @@ namespace DeskPins.App
             m.Items.Add(Ui.Item("粘贴为纯文本", () => run("paste-plain"), host.ShortcutFor("paste-plain"), enabled: !locked && Clipboard.ContainsText()));
             m.Items.Add(new Separator());
             m.Items.Add(Ui.Item(hasSelection ? "设置所选文字格式…" : "设置全文格式…", () => editor.FontDialog(), enabled: !locked));
+            var activeLink = editor.HyperlinkForContextMenu;
+            m.Items.Add(Ui.Item("编辑链接…", () => editor.EditLink(activeLink), enabled: !locked && activeLink != null));
+            m.Items.Add(Ui.Item("移除链接", () => editor.RemoveLink(activeLink), enabled: !locked && activeLink != null));
+            m.Items.Add(new Separator());
             var markdown = Ui.Sub("Markdown");
             var markdownParagraph = editor.CaretPosition == null ? null : editor.CaretPosition.Paragraph;
             int heading = markdownParagraph == null ? 0 : MarkdownRenderer.HeadingLevel(markdownParagraph, editor.Document.FontSize);

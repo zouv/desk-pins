@@ -129,7 +129,7 @@ namespace DeskPins.App
     }
     public sealed class AttachWindow : Window
     {
-        public AttachWindow(AppHost host, Note note)
+        public AttachWindow(AppHost host, Note note, System.Collections.Generic.IEnumerable<WindowInfo> windows = null)
         {
             Title = Ui.Text("附着到窗口"); Width = 700; Height = 570; WindowStartupLocation = WindowStartupLocation.CenterScreen; ShowInTaskbar = false;
             UiTheme.Apply(this); Ui.FitDialog(this, 540, 400);
@@ -139,10 +139,25 @@ namespace DeskPins.App
             var title = new TextBox { Text = note.Attachment?.TitlePattern ?? "*" };
             var cls = new TextBox { Text = note.Attachment?.ClassPattern ?? "*" };
             var relative = new CheckBox { Content = Ui.Text("相对于目标窗口定位"), IsChecked = note.Attachment?.Relative ?? false, Margin = new Thickness(2, 10, 2, 10) };
-            var list = new ListBox { ItemsSource = Native.Windows().Where(w => !host.OwnsWindow(w.Handle)).ToList(), Height = 210, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            bool fixedWindows = windows != null;
+            var allWindows = (fixedWindows ? windows : Native.Windows().Where(w => !host.OwnsWindow(w.Handle))).ToList();
+            var list = new ListBox { Height = 210, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             System.Windows.Automation.AutomationProperties.SetName(list, Ui.Text("可附着窗口"));
+            var searchLabel = new TextBlock { Text = Ui.Text("搜索窗口（标题或类名）"), Foreground = UiTheme.Muted, FontSize = 12, Margin = new Thickness(2, 0, 2, 4) };
+            var search = new TextBox { MinHeight = 30, Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 0, 6), ToolTip = Ui.Text("按标题或类名过滤窗口") };
+            System.Windows.Automation.AutomationProperties.SetName(search, Ui.Text("搜索窗口"));
             var summary = new TextBlock { Text = Ui.Text("尚未选择窗口；可使用高级规则。"), Foreground = UiTheme.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 6, 2, 6) };
             bool picking = false;
+            Action applyFilter = () =>
+            {
+                var selected = list.SelectedItem as WindowInfo;
+                string query = (search.Text ?? "").Trim();
+                var filtered = string.IsNullOrEmpty(query) ? allWindows.ToList() : allWindows.Where(w =>
+                    ((w.Title ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    ((w.Class ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                list.ItemsSource = filtered;
+                list.SelectedItem = selected == null ? null : filtered.FirstOrDefault(w => w.Handle == selected.Handle);
+            };
             list.SelectionChanged += (s, e) =>
             {
                 var w = list.SelectedItem as WindowInfo;
@@ -151,15 +166,21 @@ namespace DeskPins.App
             };
             title.TextChanged += (s, e) => { if (!picking) list.SelectedItem = null; };
             cls.TextChanged += (s, e) => { if (!picking) list.SelectedItem = null; };
+            search.TextChanged += (s, e) => applyFilter();
             var listTools = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var refresh = Ui.Button("刷新", () =>
             {
                 var selected = list.SelectedItem as WindowInfo;
-                var windows = Native.Windows(true).Where(w => !host.OwnsWindow(w.Handle)).ToList();
-                list.ItemsSource = windows; list.SelectedItem = selected == null ? null : windows.FirstOrDefault(w => w.Handle == selected.Handle); list.Focus();
+                if (!fixedWindows) allWindows = Native.Windows(true).Where(w => !host.OwnsWindow(w.Handle)).ToList();
+                string query = (search.Text ?? "").Trim();
+                var filtered = string.IsNullOrEmpty(query) ? allWindows.ToList() : allWindows.Where(w =>
+                    ((w.Title ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    ((w.Class ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+                list.ItemsSource = filtered; list.SelectedItem = selected == null ? null : filtered.FirstOrDefault(w => w.Handle == selected.Handle); list.Focus();
             }); DockPanel.SetDock(refresh, Dock.Right); listTools.Children.Add(refresh);
             listTools.Children.Add(new TextBlock { Text = Ui.Text("可附着窗口"), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2) });
-            panel.Children.Add(listTools); panel.Children.Add(list); panel.Children.Add(summary); panel.Children.Add(relative);
+            applyFilter();
+            panel.Children.Add(listTools); panel.Children.Add(searchLabel); panel.Children.Add(search); panel.Children.Add(list); panel.Children.Add(summary); panel.Children.Add(relative);
             var fields = new StackPanel();
             Ui.Field(fields, "窗口标题（支持 * 和 ?）", title); Ui.Field(fields, "窗口类名（支持 * 和 ?）", cls);
             fields.Children.Add(new TextBlock { Text = Ui.Text("* 匹配任意内容，? 匹配单个字符；留空不可保存。"), Foreground = UiTheme.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 6, 2, 6) });

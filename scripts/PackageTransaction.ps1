@@ -8,6 +8,22 @@ function Assert-PackagePath([string]$Path, [string]$Workspace) {
     return $absolute
 }
 
+function Move-PackageItem([string]$Source, [string]$Destination) {
+    # Windows 上刚生成的 zip / setup.exe 可能被实时防病毒或索引器短暂打开；目录重命名会因此报 Access denied。
+    $attempt = 0
+    while ($true) {
+        try {
+            Move-Item -LiteralPath $Source -Destination $Destination -ErrorAction Stop
+            return
+        }
+        catch {
+            $attempt++
+            if ($attempt -ge 10) { throw }
+            Start-Sleep -Milliseconds (150 * $attempt)
+        }
+    }
+}
+
 function Publish-PackageSet([string]$Workspace, [string]$Stage, [string]$Dist) {
     $backup = Assert-PackagePath (Join-Path $Stage 'previous') $Workspace
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
@@ -19,10 +35,10 @@ function Publish-PackageSet([string]$Workspace, [string]$Stage, [string]$Dist) {
             $target = Assert-PackagePath (Join-Path $Dist $name) $Workspace
             $old = Assert-PackagePath (Join-Path $backup $name) $Workspace
             if (Test-Path -LiteralPath $target) {
-                Move-Item -LiteralPath $target -Destination $old
+                Move-PackageItem $target $old
                 $saved += $name
             }
-            Move-Item -LiteralPath $source -Destination $target
+            Move-PackageItem $source $target
             $promoted += $name
         }
     }
@@ -34,8 +50,8 @@ function Publish-PackageSet([string]$Workspace, [string]$Stage, [string]$Dist) {
             $target = Assert-PackagePath (Join-Path $Dist $name) $Workspace
             $old = Assert-PackagePath (Join-Path $backup $name) $Workspace
             try {
-                if ($promoted -contains $name) { Move-Item -LiteralPath $target -Destination $source }
-                if ($saved -contains $name) { Move-Item -LiteralPath $old -Destination $target }
+                if ($promoted -contains $name) { Move-PackageItem $target $source }
+                if ($saved -contains $name) { Move-PackageItem $old $target }
             }
             catch { $rollback += $_.Exception.Message }
         }

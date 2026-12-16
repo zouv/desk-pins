@@ -21,7 +21,7 @@ WPF 便签 / 管理 / 设置
 
 | 任务 | 首读 | 入口小节 | 可忽略 |
 |---|---|---|---|
-| 便签编辑和窗口行为 | NoteWindow.cs、AppHost.cs、TextEditor.cs、TextFormatWindow.cs、TextContextMenu.cs、ImageEditor.cs、Native.cs、WindowResize.cs | arch/notes.md | 通信与迁移 |
+| 便签编辑和窗口行为 | NoteWindow.cs、AppHost.cs、TextEditor.cs、LinkPolicy.cs（Core）、LinkEditorWindow.cs、TextFormatWindow.cs、TextContextMenu.cs、ImageEditor.cs、Native.cs、WindowResize.cs | arch/notes.md | 通信与迁移 |
 | Markdown 输入 / 粘贴 / 导出 | TextEditor.cs、NoteWindow.cs（TextMenu）、MarkdownEditing.cs、MarkdownRenderer.cs、MarkdownList.cs、MarkdownExporter.cs | arch/notes.md | 通信与迁移 |
 | 公共 UI、弹框与菜单 | UiTheme.cs、Ui.cs、TextFormatWindow.cs、TextContextMenu.cs、NotePropertiesWindow.cs、CollectionEditor.cs、CollectionsWindow.cs、ScheduleWindow.cs、AboutWindow.cs；菜单见 NoteWindow.Menu / TextMenu / ImageMenu、AppHost.BuildTray | arch/notes.md | 图片算法与通信协议 |
 | 屏幕截取 / 从屏幕新建图片便签 | CaptureWindow.cs、AppHost.Capture | arch/notes.md | 通信与迁移 |
@@ -53,6 +53,7 @@ WPF 便签 / 管理 / 设置
 | .runtime/ | 忽略入库的参考、测试与构建产物 |
 | src/DeskPins.Core/ | 元数据模型、状态、SQLite、加密、重复规则、传输与原版导入 |
 | src/DeskPins.Core/Sqlite.cs | 系统 winsqlite3.dll 的最小 P/Invoke 封装，供 NoteRepository 使用 |
+| src/DeskPins.Core/LinkPolicy.cs | 链接协议规则：内置 http / https / mailto / file、自定义协议规范化 / 校验 / 白名单判断与纯文本自动链接识别 |
 | src/DeskPins.App/ | 程序入口、WPF 编辑器 / 管理 / 设置、原生窗口、托盘与 IPC |
 | src/DeskPins.App/ManagerWindow.cs | 文字分类导轨、列表 / 预览、Home 仪表盘、选择摘要、显式恢复、保存反馈与列宽约束 |
 | src/DeskPins.App/ManagerWindow.Collections.cs | Stored / Stacks / Tags 大纲及“全部”节点、集合属性 / 行内改名 / 删除、树内排序与文件夹改父目录 |
@@ -77,7 +78,8 @@ WPF 便签 / 管理 / 设置
 | src/DeskPins.App/DataLocation.cs | 默认 / 自定义数据目录解析与 `%LOCALAPPDATA%/DeskPins/data-directory.txt` 指针文件 |
 | src/DeskPins.App/WindowResize.cs | 无边框便签的边缘拖拽缩放与最小尺寸计算 |
 | src/DeskPins.App/TextFormatWindow.cs | 选区 / 全文格式窗口：仅应用显式修改的字体、整数 px 字号、样式、颜色与高亮，保留混合格式 |
-| src/DeskPins.App/TextContextMenu.cs | 桌面便签与管理器正文共用的右键菜单（格式 / Markdown / 段落 / 插入 / 查找 / 高亮）；粘贴与查找等窗口动作由调用方注入 |
+| src/DeskPins.App/LinkEditorWindow.cs | 便签内已有链接的编辑弹窗：修改显示文字与链接地址，校验绝对 Uri，不修改链接以外正文 |
+| src/DeskPins.App/TextContextMenu.cs | 桌面便签与管理器正文共用的右键菜单（格式 / 链接编辑与移除 / Markdown / 段落 / 插入 / 查找 / 高亮）；粘贴与查找等窗口动作由调用方注入 |
 | tests/DeskPins.Tests/ | 无第三方框架的 STA 回归；自建临时数据，结束后清理 |
 | scripts/、manager.sh、*.bat | 构建、运行、打包、性能测量与关闭运行实例的统一入口 |
 | assets/ | 自制图标和 JSON 皮肤示例 |

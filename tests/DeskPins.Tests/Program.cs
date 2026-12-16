@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -22,6 +23,8 @@ namespace DeskPins.Tests
         private static void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); checks++; Console.WriteLine("PASS " + name); }
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr h, int index);
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [StructLayout(LayoutKind.Sequential)] private struct NativeWindowRect { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out NativeWindowRect rect);
         private static void Throws(Action action, string name) { bool threw = false; try { action(); } catch { threw = true; } Check(threw, name); }
         [STAThread]
         private static int Main(string[] args)
@@ -167,7 +170,7 @@ namespace DeskPins.Tests
             var settings = new Settings { DisabledShortcuts = null }; settings.Normalize();
             Check(settings.DisabledShortcuts != null, "disabled shortcut memory normalizes");
             var migrated = new Settings { Version = 0, DoubleClickRoll = true }; migrated.Normalize();
-            Check(migrated.Version == 4 && migrated.SnapDistance == 10 && migrated.LinksClickable && migrated.ClickMakesVisible && migrated.AlarmSoundEnabled && migrated.MarkdownAutoFormat && migrated.HighlightColors.Count == 7 && migrated.DoubleClickAction == "roll" && migrated.SearchDesktop && migrated.SearchContent && migrated.SearchBarExpanded, "settings migration keeps new defaults");
+            Check(migrated.Version == 5 && migrated.SnapDistance == 10 && migrated.LinksClickable && migrated.ClickMakesVisible && migrated.AlarmSoundEnabled && migrated.MarkdownAutoFormat && migrated.BackupRetentionDays == 100 && migrated.HighlightColors.Count == 7 && migrated.DoubleClickAction == "roll" && migrated.SearchDesktop && migrated.SearchContent && migrated.SearchBarExpanded, "settings migration keeps new defaults");
             Check(migrated.ZoomMinFontSize == 5 && migrated.ZoomMaxFontSize == 150, "legacy settings receive integer zoom font limits");
             var zoomRoundTrip = Json.Read<Settings>(Json.Bytes(new Settings { ZoomMinFontSize = 9, ZoomMaxFontSize = 80 }));
             Check(zoomRoundTrip.ZoomMinFontSize == 9 && zoomRoundTrip.ZoomMaxFontSize == 80, "integer zoom font limits persist in settings JSON");
@@ -190,6 +193,300 @@ namespace DeskPins.Tests
             var gesture = (System.Windows.Input.KeyGesture)new System.Windows.Input.KeyGestureConverter().ConvertFromString("Ctrl+Alt+Win+Shift+K");
             Check(gesture.Key == System.Windows.Input.Key.K && gesture.Modifiers == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Alt | System.Windows.Input.ModifierKeys.Windows | System.Windows.Input.ModifierKeys.Shift), "Win modifier shortcut parses");
         }
+        private static System.Windows.Controls.ContextMenu LinkMenu(TextEditor editor, AppHost host)
+        {
+            var type = typeof(TextEditor).Assembly.GetType("DeskPins.App.TextContextMenu");
+            return (System.Windows.Controls.ContextMenu)type.GetMethod("Build", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Invoke(null, new object[] { editor, host, new Action<string>(a => { }), new Action(() => { }) });
+        }
+        private static void LinkTests(AppHost host)
+        {
+            Check(LinkPolicy.NormalizeScheme(" AKI-UE-Workbench:// ") == "aki-ue-workbench", "link scheme normalization strips suffix and case");
+            var schemes = LinkPolicy.ParseSchemes("aki-ue-workbench; custom.app, aki-ue-workbench://");
+            Check(schemes.Count == 2 && schemes.Contains("aki-ue-workbench") && schemes.Contains("custom.app"), "custom link schemes parse separators and deduplicate");
+            Check(LinkPolicy.FindInvalidScheme("bad$scheme") == "bad$scheme" && LinkPolicy.FindInvalidScheme("http; aki-ue-workbench") == null, "invalid link scheme is reported");
+            Uri customUri;
+            Check(Uri.TryCreate("aki-ue-workbench://open?view=assets&project=1", UriKind.Absolute, out customUri) && customUri.Scheme == "aki-ue-workbench", "custom protocol parses as absolute Uri");
+            Check(!LinkPolicy.IsAllowed(customUri, null) && LinkPolicy.IsAllowed(customUri, schemes) && LinkPolicy.IsAllowed(new Uri("https://example.com"), null), "link allowlist keeps builtins and requires custom protocols to be configured");
+            var migrated = new Settings { CustomLinkSchemes = new System.Collections.Generic.List<string> { " AKI-UE-Workbench:// ", "http", "bad scheme" } };
+            migrated.Normalize();
+            Check(migrated.CustomLinkSchemes.SequenceEqual(new[] { "aki-ue-workbench", "http" }), "settings normalize custom link schemes");
+            var roundTrip = Json.Read<Settings>(Json.Bytes(migrated));
+            Check(roundTrip.CustomLinkSchemes.SequenceEqual(new[] { "aki-ue-workbench", "http" }), "custom link schemes persist in settings JSON");
+
+            var linkDocument = MarkdownRenderer.ToFlowDocument("[工作台](aki-ue-workbench://open?view=assets&project=1)", 12, new FontFamily("Verdana"));
+            var markdownLink = Descendants(linkDocument).OfType<Hyperlink>().Single();
+            Check(markdownLink.NavigateUri != null && markdownLink.NavigateUri.OriginalString == "aki-ue-workbench://open?view=assets&project=1" && object.Equals(markdownLink.ToolTip, "aki-ue-workbench://open?view=assets&project=1"), "markdown keeps custom protocol target and tooltip");
+
+            Check(LinkPolicy.FindAutoLink("打开 aki-ue-workbench://open?view=assets&project=1 查看", 8) == "aki-ue-workbench://open?view=assets&project=1", "plain text auto link recognizes custom protocol");
+            Check(LinkPolicy.FindAutoLink("打开 https://example.com/x 查看", 5) == "https://example.com/x", "plain text auto link keeps builtin protocols");
+            Check(LinkPolicy.FindAutoLink("普通文本", 1) == null, "plain text without protocol is not a link");
+
+            var editor = new TextEditor();
+            var paragraph = new Paragraph();
+            var linkRun = new Run("工作台");
+            var hyperlink = new Hyperlink(linkRun) { NavigateUri = new Uri("aki-ue-workbench://open?view=assets&project=1"), ToolTip = "aki-ue-workbench://open?view=assets&project=1" };
+            paragraph.Inlines.Add(hyperlink);
+            editor.Document.Blocks.Clear(); editor.Document.Blocks.Add(paragraph);
+            editor.CaretPosition = linkRun.ContentStart.GetPositionAtOffset(1);
+            Check(editor.HyperlinkAtCaret == hyperlink && editor.LinkAtCaret != null && editor.LinkAtCaret.Address == "aki-ue-workbench://open?view=assets&project=1" && editor.LinkAtCaret.Hyperlink == hyperlink, "caret resolves hyperlink target address");
+
+            editor.CustomLinkSchemes = new System.Collections.Generic.List<string> { "aki-ue-workbench" };
+            Check(LinkPolicy.IsAllowed(editor.LinkAtCaret.Uri, editor.CustomLinkSchemes), "TextEditor custom schemes allow configured protocol");
+            int linkEditedCount = 0; editor.LinkEdited += (s, e) => linkEditedCount++;
+            editor.UpdateLink(hyperlink, "新名称", "aki-ue-workbench://open?view=files&project=2");
+            Check(new TextRange(hyperlink.ContentStart, hyperlink.ContentEnd).Text == "新名称" && hyperlink.NavigateUri.OriginalString == "aki-ue-workbench://open?view=files&project=2", "editing link updates display text and address");
+            Check(linkEditedCount == 1, "editing link notifies save pipeline");
+            Throws(() => editor.UpdateLink(hyperlink, "无效", "not a link"), "editing link rejects invalid address");
+            var persistEditor = new TextEditor();
+            var persistParagraph = new Paragraph();
+            var persistLink = new Hyperlink(new Run("持久链接")) { NavigateUri = new Uri("aki-ue-workbench://open?view=assets&project=1"), ToolTip = "aki-ue-workbench://open?view=assets&project=1" };
+            persistParagraph.Inlines.Add(persistLink);
+            persistEditor.Document.Blocks.Clear(); persistEditor.Document.Blocks.Add(persistParagraph);
+            var persistNote = new Note { FontName = "Verdana", FontSize = 12 };
+            persistEditor.Write(persistNote);
+            var reloadedEditor = new TextEditor(); reloadedEditor.Read(persistNote);
+            var reloadedLink = Descendants(reloadedEditor.Document).OfType<Hyperlink>().SingleOrDefault();
+            Check(reloadedLink != null && reloadedLink.NavigateUri != null && reloadedLink.NavigateUri.OriginalString == "aki-ue-workbench://open?view=assets&project=1", "hyperlink custom protocol persists through RTF");
+            editor.RemoveLink(hyperlink);
+            Check(Descendants(editor.Document).OfType<Hyperlink>().Count() == 0 && new TextRange(editor.Document.ContentStart, editor.Document.ContentEnd).Text.Contains("新名称"), "removing link keeps display text");
+            Check(linkEditedCount == 2, "removing link notifies save pipeline");
+
+            var plainEditor = new TextEditor();
+            var plainRun = new Run("打开 aki-ue-workbench://open?view=assets&project=1 查看");
+            var plainParagraph = new Paragraph(plainRun);
+            plainEditor.Document.Blocks.Clear(); plainEditor.Document.Blocks.Add(plainParagraph);
+            plainEditor.CaretPosition = plainRun.ContentStart.GetPositionAtOffset(8);
+            Check(plainEditor.LinkAtCaret != null && plainEditor.LinkAtCaret.Address == "aki-ue-workbench://open?view=assets&project=1" && plainEditor.LinkAtCaret.Hyperlink == null, "caret resolves plain text custom protocol link");
+
+            var insertEditor = new TextEditor();
+            var insertRun = new Run("链接文字");
+            var insertParagraph = new Paragraph(insertRun);
+            insertEditor.Document.Blocks.Clear(); insertEditor.Document.Blocks.Add(insertParagraph);
+            insertEditor.Selection.Select(insertRun.ContentStart, insertRun.ContentEnd);
+            var insertedLink = insertEditor.InsertLink("链接文字", "https://example.com/path");
+            var insertedHyperlink = Descendants(insertEditor.Document).OfType<Hyperlink>().SingleOrDefault();
+            Check(insertedLink != null && insertedLink == insertedHyperlink && insertEditor.PlainText == "链接文字" && insertedHyperlink.NavigateUri.OriginalString == "https://example.com/path", "insert link on selected text keeps selection as display text");
+            var emptyEditor = new TextEditor();
+            var emptyParagraph = new Paragraph();
+            emptyEditor.Document.Blocks.Clear(); emptyEditor.Document.Blocks.Add(emptyParagraph);
+            emptyEditor.CaretPosition = emptyParagraph.ContentStart;
+            emptyEditor.InsertLink("", "aki-ue-workbench://open?view=assets&project=1");
+            var emptyLink = Descendants(emptyEditor.Document).OfType<Hyperlink>().Single();
+            Check(emptyEditor.PlainText == "aki-ue-workbench://open?view=assets&project=1" && emptyLink.NavigateUri.OriginalString == "aki-ue-workbench://open?view=assets&project=1", "insert link without selection uses address as display text");
+
+            var dialog = new LinkEditorWindow("标签", "https://example.com");
+            Field<System.Windows.Controls.TextBox>(dialog, "labelBox").Text = "新文字";
+            Field<System.Windows.Controls.TextBox>(dialog, "addressBox").Text = "not a link";
+            Check(!dialog.ApplyChanges() && Field<System.Windows.Controls.TextBlock>(dialog, "errorText").Text == Ui.Text("链接地址无效。"), "link editor dialog rejects invalid address");
+            Field<System.Windows.Controls.TextBox>(dialog, "addressBox").Text = "aki-ue-workbench://open?view=assets&project=1";
+            Check(dialog.ApplyChanges() && dialog.LinkLabel == "新文字" && dialog.LinkAddress == "aki-ue-workbench://open?view=assets&project=1", "link editor dialog accepts custom protocol address");
+
+            var menuEditor = new TextEditor();
+            var menuParagraph = new Paragraph();
+            var menuRun = new Run("工作台");
+            var menuLink = new Hyperlink(menuRun) { NavigateUri = new Uri("aki-ue-workbench://open?view=assets&project=1") };
+            menuParagraph.Inlines.Add(menuLink);
+            menuEditor.Document.Blocks.Clear(); menuEditor.Document.Blocks.Add(menuParagraph);
+            menuEditor.CaretPosition = menuRun.ContentStart.GetPositionAtOffset(1);
+            var menu = LinkMenu(menuEditor, host);
+            var editItem = MenuItems(menu.Items).Single(m => m.Header.ToString() == Ui.Text("编辑链接…"));
+            var removeItem = MenuItems(menu.Items).Single(m => m.Header.ToString() == Ui.Text("移除链接"));
+            Check(editItem.IsEnabled && removeItem.IsEnabled, "link context menu enables edit and remove inside a link");
+            removeItem.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            Check(Descendants(menuEditor.Document).OfType<Hyperlink>().Count() == 0 && new TextRange(menuEditor.Document.ContentStart, menuEditor.Document.ContentEnd).Text.Contains("工作台"), "link context menu remove keeps display text");
+            var plainMenuEditor = new TextEditor();
+            plainMenuEditor.Document.Blocks.Clear(); plainMenuEditor.Document.Blocks.Add(new Paragraph(new Run("plain")));
+            var plainMenu = LinkMenu(plainMenuEditor, host);
+            Check(!MenuItems(plainMenu.Items).Single(m => m.Header.ToString() == Ui.Text("编辑链接…")).IsEnabled && !MenuItems(plainMenu.Items).Single(m => m.Header.ToString() == Ui.Text("移除链接")).IsEnabled, "link context menu disables actions outside links");
+        }
+
+        private static void AttachCases(AppHost host)
+        {
+            var attached = host.Library.Create(); attached.Title = "Attached active"; attached.Attachment = new Attachment { TitlePattern = "Doc*", ClassPattern = "Editor" }; host.Library.Save(attached);
+            var updateAttachmentVisibility = typeof(AppHost).GetMethod("UpdateAttachmentVisibility", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var fakeWindows = new System.Collections.Generic.List<WindowInfo> { new WindowInfo { Handle = (IntPtr)424242, Title = "Doc 1", Class = "Editor" } };
+            updateAttachmentVisibility.Invoke(host, new object[] { fakeWindows, (IntPtr)424242 });
+            Check(host.IsAttachmentVisible(attached), "attached note is visible while target window is active");
+            updateAttachmentVisibility.Invoke(host, new object[] { fakeWindows, (IntPtr)525252 });
+            Check(!host.IsAttachmentVisible(attached), "attached note hides when target window is inactive");
+            updateAttachmentVisibility.Invoke(host, new object[] { fakeWindows, (IntPtr)424242 });
+            Check(host.IsAttachmentVisible(attached), "attached note returns when target window activates again");
+            updateAttachmentVisibility.Invoke(host, new object[] { new System.Collections.Generic.List<WindowInfo>(), (IntPtr)424242 });
+            Check(!host.IsAttachmentVisible(attached), "attached note hides when target window is minimized or closed");
+            updateAttachmentVisibility.Invoke(host, new object[] { fakeWindows, (IntPtr)424242 });
+            Field<System.Collections.Generic.HashSet<string>>(host, "attachedVisible").Add(attached.Id);
+            host.Sync();
+            var attachedWindow = host.Windows[attached.Id];
+            var attachedMenu = (System.Windows.Controls.ContextMenu)typeof(NoteWindow).GetMethod("Menu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(attachedWindow, null);
+            var detachItem = MenuItems(attachedMenu.Items).FirstOrDefault(m => m.Header.ToString() == "Detach");
+            Check(detachItem != null && detachItem.IsEnabled && !MenuItems(attachedMenu.Items).Any(m => m.Header.ToString() == Ui.Text("修改附着 / 分离…")), "attached note context menu exposes direct Detach");
+            detachItem.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            Check(attached.Attachment == null, "direct Detach menu clears attachment without opening the attach dialog");
+            attachedWindow.CloseInternal(false); host.Windows.Remove(attached.Id); host.Library.Delete(attached); host.Sync();
+            var probeWindow = new Window { Width = 10, Height = 10, Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false };
+            probeWindow.Show(); var probeHandle = new WindowInteropHelper(probeWindow).Handle;
+            Check(host.OwnsWindow(probeHandle), "OwnsWindow recognizes any window of the current process");
+            probeWindow.Close();
+        }
+
+        private static void TabGroupCases(string dir)
+        {
+            using (var h = new AppHost(Path.Combine(dir, "tabgroup"), true))
+            {
+                var stackA = new NoteStack { Name = "Stack A", Expanded = true };
+                var stackB = new NoteStack { Name = "Stack B", Expanded = true };
+                h.Library.Catalog.Stacks.Add(stackA); h.Library.Catalog.Stacks.Add(stackB); h.Library.SaveCatalog();
+                var a = h.Library.Create(); a.Title = "Tab A"; a.PlainText = "A"; a.Body = new byte[0]; a.StackId = stackA.Id; h.Library.Save(a);
+                var b = h.Library.Create(); b.Title = "Tab B"; b.PlainText = "B"; b.Body = new byte[0]; b.StackId = stackB.Id; h.Library.Save(b);
+                var c = h.Library.Create(); c.Title = "Tab C"; c.PlainText = "C"; c.Body = new byte[0]; h.Library.Save(c);
+                h.Sync();
+                var aw = h.Windows[a.Id];
+                h.CreateTabGroup(new[] { a, b });
+                Check(a.TabGroupId != "" && a.TabGroupId == b.TabGroupId && a.TabOrder == 0 && b.TabOrder == 1, "tab group assigns group id and order");
+                Check(a.StackId == stackA.Id && b.StackId == stackA.Id, "tab group inherits primary note stack attribution");
+                h.Sync();
+                Check(h.Windows.ContainsKey(a.Id) && !h.Windows.ContainsKey(b.Id), "tab group shows only the active tab window");
+                Check(ReferenceEquals(aw, h.Windows[a.Id]), "tab group keeps active note window");
+                var tabBar = Field<Border>(aw, "tabBar"); var tabStrip = Field<StackPanel>(aw, "tabStrip");
+                var caption = Field<TextBlock>(aw, "caption");
+                Check(tabBar.Visibility == Visibility.Visible && tabStrip.Children.Count == 2 && caption.Visibility == Visibility.Collapsed, "grouped note places tab strip on the title bar");
+                var activeTabColor = ((SolidColorBrush)((Border)tabStrip.Children[0]).Background).Color;
+                var inactiveTabColor = ((SolidColorBrush)((Border)tabStrip.Children[1]).Background).Color;
+                Check(activeTabColor != ((SolidColorBrush)Ui.Brush(a.Color)).Color && activeTabColor.A > 0, "selected tab uses the title color family instead of note yellow");
+                Check(inactiveTabColor != activeTabColor && inactiveTabColor.A > 0, "unselected tab has a distinct dark title-family background");
+                aw.ToggleRoll();
+                Check(aw.Note.Rolled && tabBar.Visibility == Visibility.Visible && caption.Visibility == Visibility.Collapsed, "rolled grouped note keeps tab strip in the title bar");
+                aw.ToggleRoll();
+                Check(!aw.Note.Rolled && tabBar.Visibility == Visibility.Visible, "unrolled grouped note restores tab strip");
+                h.ActivateGroupTab(a, b.Id);
+                Check(h.ActiveGroupTabId(a.TabGroupId) == b.Id && h.Windows.ContainsKey(b.Id) && !h.Windows.ContainsKey(a.Id), "activating group tab switches active note window");
+                var bw = h.Windows[b.Id];
+                Check(b.Left == aw.Left && b.Top == aw.Top && b.Width == aw.Width, "tab switch keeps group window geometry");
+                h.ActivateGroupTab(b, a.Id);
+                Check(ReferenceEquals(aw, h.Windows[a.Id]), "switching tab back reuses cached group window");
+                b.StackId = stackB.Id; h.Library.Save(b);
+                h.MoveTabRelativeTo(b.Id, a.Id, false);
+                Check(b.TabOrder == 0 && a.TabOrder == 1 && a.StackId == stackB.Id && b.StackId == stackB.Id, "reordering tab to front changes primary and restacks group");
+                h.AddNoteToGroup(c, b);
+                Check(c.TabGroupId == b.TabGroupId && c.TabOrder == 1 && a.TabOrder == 2 && c.StackId == stackB.Id, "adding note to group appends tab and follows primary stack");
+                h.DetachGroupTab(c.Id, null);
+                Check(c.TabGroupId == "" && c.TabOrder == 0 && b.TabOrder == 0 && a.TabOrder == 1 && b.TabGroupId == a.TabGroupId, "detaching tab removes it and normalizes remaining order");
+                h.DetachGroupTab(b.Id, null);
+                Check(b.TabGroupId == "" && a.TabGroupId == "", "detaching leaving one member dissolves tab group");
+                h.CreateTabGroup(new[] { a, c });
+                h.MoveTabRelativeTo(b.Id, a.Id, true);
+                Check(b.TabGroupId == a.TabGroupId && b.TabOrder == 1 && c.TabOrder == 2 && b.StackId == a.StackId, "merging a tab into a group inserts at drop position");
+                Check(h.ActiveGroupTabId(a.TabGroupId) == a.Id && h.Windows.ContainsKey(a.Id) && !h.Windows.ContainsKey(b.Id), "merging preserves target active tab window geometry");
+                Check(a.Left == aw.Left && a.Top == aw.Top && a.Width == aw.Width, "merging into group keeps target note bounds");
+                Check(h.Library.Notes.Values.Count(n => n.StackId == stackB.Id) >= 3, "grouped tabs are attributed to primary note stack");
+                h.Sync();
+                var menu = (System.Windows.Controls.ContextMenu)typeof(NoteWindow).GetMethod("Menu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(h.Windows[a.Id], null);
+                Check(MenuItems(menu.Items).Any(m => m.Header.ToString() == Ui.Text("标签组")), "note menu exposes tab group actions");
+                var d = h.Library.Create(); d.Title = "Tab D"; d.PlainText = "D"; d.Body = new byte[0]; d.StackId = stackA.Id; h.Library.Save(d); h.Sync();
+                h.MergeNoteInto(d, b);
+                Check(d.TabGroupId == a.TabGroupId && d.TabOrder == 2 && c.TabOrder == 3 && d.StackId == stackB.Id, "dragging note into a title bar merges after target and follows primary stack");
+                foreach (var note in new[] { a, b, c, d }) if (h.Library.Notes.ContainsKey(note.Id)) h.Library.Delete(note);
+                h.Sync();
+            }
+        }
+
+        private static void BackupRetentionTests(string dir)
+        {
+            string folder = Path.Combine(dir, "backup-retention"); Directory.CreateDirectory(folder);
+            var now = new DateTime(2026, 12, 16, 0, 0, 0, DateTimeKind.Utc);
+            string oldAuto = Path.Combine(folder, "DeskPins-20260101-010101.db");
+            string recentAuto = Path.Combine(folder, "DeskPins-20261215-010101.db");
+            string oldSafety = Path.Combine(folder, "DeskPins-20260101-010101-before-recovery.db");
+            string oldOther = Path.Combine(folder, "other.db");
+            foreach (var file in new[] { oldAuto, recentAuto, oldSafety, oldOther }) File.WriteAllText(file, "x");
+            File.SetLastWriteTimeUtc(oldAuto, now.AddDays(-101)); File.SetLastWriteTimeUtc(recentAuto, now.AddDays(-99));
+            File.SetLastWriteTimeUtc(oldSafety, now.AddDays(-200)); File.SetLastWriteTimeUtc(oldOther, now.AddDays(-200));
+            Check(AppHost.PruneAutomaticBackups(folder, 0, now) == 0 && File.Exists(oldAuto), "backup retention zero keeps all automatic backups");
+            Check(AppHost.PruneAutomaticBackups(folder, 100, now) == 1 && !File.Exists(oldAuto) && File.Exists(recentAuto), "backup retention removes expired automatic backups");
+            Check(File.Exists(oldSafety) && File.Exists(oldOther), "backup retention keeps non-automatic files");
+            var retentionSettings = new Settings { Version = 0 }; retentionSettings.Normalize();
+            Check(retentionSettings.Version == 5 && retentionSettings.BackupRetentionDays == 100, "settings migration adds default backup retention");
+            var retentionRoundTrip = Json.Read<Settings>(Json.Bytes(new Settings { BackupRetentionDays = 42 })); retentionRoundTrip.Normalize();
+            Check(retentionRoundTrip.BackupRetentionDays == 42, "backup retention days persist in settings JSON");
+        }
+
+        private static void SoloCases(string dir)
+        {
+            using (var h = new AppHost(Path.Combine(dir, "solo"), true))
+            {
+                var a = h.Library.Create(); a.Title = "Solo A"; a.PlainText = "A"; a.Body = new byte[0]; h.Library.Save(a);
+                var b = h.Library.Create(); b.Title = "Solo B"; b.PlainText = "B"; b.Body = new byte[0]; h.Library.Save(b);
+                h.Sync();
+                var aw = h.Windows[a.Id];
+                Check(h.Windows.ContainsKey(b.Id), "solo setup shows both notes");
+                h.Solo(a);
+                Check(h.SoloId == a.Id && h.Windows.ContainsKey(a.Id) && !h.Windows.ContainsKey(b.Id), "solo hides other notes");
+                var badge = Field<Border>(aw, "soloBadge");
+                var frame = Field<Border>(aw, "frame");
+                Check(badge.Visibility == Visibility.Visible && (SystemParameters.HighContrast || frame.BorderBrush == Ui.Brush(UiTheme.SoloColor)) && frame.BorderThickness.Left == 2, "solo note shows badge and accent border");
+                aw.Run("solo");
+                Check(h.SoloId == "" && h.Windows.ContainsKey(a.Id) && h.Windows.ContainsKey(b.Id), "solo action toggles back and restores other notes");
+                Check(badge.Visibility == Visibility.Collapsed && frame.BorderThickness.Left == 1, "solo style clears when solo ends");
+                h.Solo(a);
+                Check(h.SoloId == a.Id && !h.Windows.ContainsKey(b.Id), "solo re-enables for close test");
+                h.Library.Move(a, NoteState.Closed); h.Sync();
+                Check(h.SoloId == "" && h.Windows.ContainsKey(b.Id), "closing the solo note leaves solo mode and restores others");
+            }
+        }
+
+        private static void GhostCases(string dir)
+        {
+            using (var h = new AppHost(Path.Combine(dir, "ghost"), true))
+            {
+                var n = h.Library.Create(); n.Title = "Ghost note"; n.PlainText = "ghost"; n.Body = new byte[0]; n.Ghost = true; n.Left = 100; n.Top = 100; n.Width = 220; n.Height = 160; h.Library.Save(n); h.Sync();
+                var w = h.Windows[n.Id];
+                w.Show();
+                var handle = new WindowInteropHelper(w).Handle;
+                NativeWindowRect rect; GetWindowRect(handle, out rect);
+                Check(Native.IsTitleBarPoint(w, rect.Left + 40, rect.Top + 6, NoteWindow.TitleBarHeight), "ghost title bar point is recognized as interactive");
+                Check(!Native.IsTitleBarPoint(w, rect.Left + 40, rect.Top + 80, NoteWindow.TitleBarHeight), "ghost body point is recognized as click-through");
+                var setGhostStyle = typeof(NoteWindow).GetMethod("SetGhostStyle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                setGhostStyle.Invoke(w, new object[] { false });
+                Check((GetWindowLongPtr(handle, -20).ToInt64() & 0x20L) != 0, "ghost note body enables click-through window style");
+                setGhostStyle.Invoke(w, new object[] { true });
+                Check((GetWindowLongPtr(handle, -20).ToInt64() & 0x20L) == 0, "ghost note title bar disables click-through window style");
+                setGhostStyle.Invoke(w, new object[] { false });
+                w.Toggle("ghost");
+                Check((GetWindowLongPtr(handle, -20).ToInt64() & 0x20L) == 0, "turning off ghost clears click-through window style");
+                Check((GetWindowLongPtr(handle, -20).ToInt64() & 0x80000L) != 0, "ghost note keeps layered transparency");
+                w.CloseInternal(false);
+                h.Windows.Remove(n.Id); h.Library.Delete(n); h.Sync();
+            }
+        }
+
+        private static void LazyContentGuardCase(AppHost host)
+        {
+            var guardNote = host.Library.Create(); guardNote.PlainText = "keep content"; guardNote.Body = Encoding.UTF8.GetBytes(@"{\rtf1 keep content}"); host.Library.Save(guardNote); host.Sync();
+            var guardWindow = host.Windows[guardNote.Id];
+            guardWindow.TextEditor.Document.Blocks.Clear(); guardWindow.TextEditor.Document.Blocks.Add(new Paragraph(new Run("")));
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            typeof(NoteWindow).GetField("contentLoaded", flags).SetValue(guardWindow, false);
+            typeof(NoteWindow).GetField("dirty", flags).SetValue(guardWindow, true);
+            guardWindow.Flush();
+            host.Library.Load(guardNote);
+            Check(guardNote.PlainText != null && guardNote.PlainText.Contains("keep content"), "lazy content flush never overwrites note body before load completes");
+            guardWindow.CloseInternal(false); host.Windows.Remove(guardNote.Id); host.Library.Delete(guardNote); host.Sync();
+        }
+
+        private static void MenuCases()
+        {
+            var submenu = Ui.Sub("父菜单", Ui.Item("子项", () => { }));
+            submenu.ApplyTemplate();
+            var popup = submenu.Template == null ? null : submenu.Template.FindName("PART_Popup", submenu) as System.Windows.Controls.Primitives.Popup;
+            Check(popup != null, "submenu template exposes popup");
+            if (popup != null)
+            {
+                popup.HorizontalOffset = -2;
+                submenu.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.SubmenuOpenedEvent, submenu));
+                Check(popup.HorizontalOffset == 0, "submenu open removes horizontal gap to parent menu");
+            }
+        }
+
         private static void UiTests(string dir)
         {
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
@@ -259,7 +556,15 @@ namespace DeskPins.Tests
                 host.Api.Execute("do stickymenuadd test Extension"); var menu = new System.Windows.Controls.ContextMenu(); host.AddExtensionMenus(menu, n); Check(menu.Items.Count == 1, "extension menu registration"); host.Api.Start(); var task = System.Threading.Tasks.Task.Run(() => ApiService.Client(Path.Combine(dir, "ui"), "do ping")); var deadline = DateTime.UtcNow.AddSeconds(5); while (!task.IsCompleted && DateTime.UtcNow < deadline) { var frame = new System.Windows.Threading.DispatcherFrame(); System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false)); System.Windows.Threading.Dispatcher.PushFrame(frame); System.Threading.Thread.Sleep(5); }
                 Check(task.IsCompleted && task.Result.Contains("pong"), "named pipe IPC round trip");
                 InteractionTests(host);
+                LinkTests(host);
+                AttachCases(host);
+                MenuCases();
+                LazyContentGuardCase(host);
             }
+            TabGroupCases(dir);
+            SoloCases(dir);
+            GhostCases(dir);
+            BackupRetentionTests(dir);
             app.Shutdown();
         }
         private static T Field<T>(object instance, string name) { return (T)instance.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(instance); }
@@ -832,8 +1137,11 @@ namespace DeskPins.Tests
             var propertyValues = Descendants((DependencyObject)propertiesDialog.Content).OfType<System.Windows.Controls.TextBox>().Select(t => t.Text).ToArray();
             Check(propertyValues.Contains(closedSample.Number.ToString()) && propertyValues.Contains(closedSample.Id), "note properties expose sequence and guid identifier");
             var allNoteMenuItems = MenuItems(noteMenu.Items).Select(m => m.Header.ToString()).ToArray();
-            Check(new[] { "整理到", "显示与行为", "导出与传输", "存入文件夹", "放入堆叠", "点击穿透", "自动调整高度时固定底边", "仅显示此便签", "保存为…", "打印…", "设置皮肤…" }.All(allNoteMenuItems.Contains), "note menu groups advanced actions without removing operations");
-            Check(!noteMenuHeaders.Any(h => h.Contains("Ghost") || h.Contains("Stand") || h.Contains("Solo")), "note menu top level avoids implementation jargon");
+            Check(new[] { "整理到", "显示与行为", "导出与传输", "存入文件夹", "放入堆叠", "点击穿透", "自动调整高度时固定底边", "保存为…", "打印…", "设置皮肤…" }.All(allNoteMenuItems.Contains), "note menu groups advanced actions without removing operations");
+            Check(noteMenuHeaders.Contains(Ui.Text("Solo")) && noteMenuHeaders.IndexOf(Ui.Text("Solo")) == noteMenuHeaders.IndexOf(Ui.Text("锁定内容")) + 1, "note menu exposes Solo at top level next to pin, roll and lock");
+            Check(!allNoteMenuItems.Contains(Ui.Text("仅显示此便签")) && MenuItems(noteMenu.Items).Any(m => m.Header.ToString() == Ui.Text("Solo") && m.InputGestureText == "Ctrl+Shift+Y"), "Solo menu replaces the old behavior submenu item and shows its shortcut");
+            Check(host.ShortcutFor("solo") == "Ctrl+Shift+Y" && host.ActionFor(System.Windows.Input.Key.Y, System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift) == "solo", "solo shortcut dispatches the solo action");
+            Check(!noteMenuHeaders.Any(h => h.Contains("Ghost") || h.Contains("Stand")), "note menu top level avoids unrelated implementation jargon");
             Check(MenuItems(noteMenu.Items).Any(m => m.Header.ToString() == Ui.Text("设置皮肤…") && m.InputGestureText == host.ShortcutFor("skin")), "grouped note actions retain configured shortcuts");
             Check(Ui.TextOn("#777777") == System.Windows.Media.Brushes.Black && Ui.TextOn("#747474") == System.Windows.Media.Brushes.White && Ui.TextOn("#FFFFFF") == System.Windows.Media.Brushes.Black && Ui.TextOn("#000000") == System.Windows.Media.Brushes.White, "note foreground selection follows WCAG contrast");
             var titleBar = Field<System.Windows.Controls.Border>(textWindow, "title");
@@ -981,6 +1289,10 @@ namespace DeskPins.Tests
             host.Library.Move(note, NoteState.Stored); SelectCategory(categories, 8); manager.Refresh(); notes.SelectedItem = note; Pump(manager);
             Layout(manager, 900, 520, "manager-minimum"); Check(notes.ActualWidth >= 200 && preview.ActualWidth >= 200, "manager minimum size keeps list and content usable");
             var managerEditor = Field<TextEditor>(manager, "editor"); managerEditor.Document.Blocks.Clear(); var managerParagraph = new System.Windows.Documents.Paragraph(); managerParagraph.Inlines.Add(new System.Windows.Documents.Run("small") { FontSize = 12 }); managerParagraph.Inlines.Add(new System.Windows.Documents.Run("large") { FontSize = 24 }); managerEditor.Document.Blocks.Add(managerParagraph); managerEditor.CaretPosition = managerEditor.Document.ContentStart;
+            var managerFeedback = Field<System.Windows.Controls.TextBlock>(manager, "saveFeedback");
+            var managerInfo = Descendants((DependencyObject)preview.Content).OfType<System.Windows.Controls.TextBlock>().First(t => t.Text.Contains(Ui.Text("修改时间")));
+            Check(!managerInfo.Text.EndsWith("\n") && managerEditor.TranslatePoint(new Point(0, 0), (UIElement)preview.Content).Y - managerInfo.TranslatePoint(new Point(0, managerInfo.ActualHeight), (UIElement)preview.Content).Y < 18, "manager preview removes the blank area above note content");
+            Check(managerFeedback.TranslatePoint(new Point(0, 0), (UIElement)preview.Content).Y >= managerEditor.TranslatePoint(new Point(0, managerEditor.ActualHeight), (UIElement)preview.Content).Y - .5, "manager save feedback appears below note content");
             host.Library.Catalog.Settings.ZoomMinFontSize = 1; host.Library.Catalog.Settings.ZoomMaxFontSize = 200; typeof(ManagerWindow).GetMethod("ZoomPreview", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(manager, new object[] { 120 });
             var managerTip = Descendants((DependencyObject)preview.Content).OfType<System.Windows.Controls.Border>().Single(b => object.Equals(b.Tag, "ManagerFontSizeTip")); var managerTipText = Descendants(managerTip).OfType<System.Windows.Controls.TextBlock>().Single(t => object.Equals(t.Tag, "ManagerFontSizeTipText"));
             Check(managerTip.Visibility == Visibility.Visible && managerTipText.Text == Ui.Text("字号：") + "13–25 px" && Field<bool>(manager, "dirty"), "manager Ctrl wheel zoom shows integer pixel range and queues save"); Layout(manager, 900, 520, "manager-font-size-tip");
@@ -1061,6 +1373,13 @@ namespace DeskPins.Tests
             Layout(configuration, 900, 640, "settings-application-labels");
             var backupLabel = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.TextBlock>().Single(t => t.Text == Ui.Text("自动备份间隔（小时，0=关闭）"));
             Check(backupLabel.ActualHeight <= 22, "settings labels avoid orphaned wrapped characters at the default width");
+            var retentionBox = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.TextBox>().Single(c => System.Windows.Automation.AutomationProperties.GetName(c) == Ui.Text("自动备份保留上限（天）"));
+            Check(retentionBox.Text == "100", "settings exposes default automatic backup retention of 100 days");
+            retentionBox.Text = "30";
+            Check(Field<Settings>(configuration, "settings").BackupRetentionDays == 30, "settings application page edits backup retention days");
+            retentionBox.Text = "-1";
+            Check(System.Windows.Automation.AutomationProperties.GetHelpText(retentionBox).Length > 0 && Field<Settings>(configuration, "settings").BackupRetentionDays == 30, "settings rejects negative backup retention days");
+            retentionBox.Text = "100";
             for (int i = 0; i < navigation.Items.Count; i++) { navigation.SelectedIndex = i; Layout(configuration, 900, 640, "settings-" + i); }
             navigation.SelectedIndex = 2; var appearanceDraft = Field<Settings>(configuration, "settings"); Layout(configuration, 900, 640, "settings-appearance-default-font");
             var defaultFontBox = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.ComboBox>().Single(c => System.Windows.Automation.AutomationProperties.GetName(c) == Ui.Text("默认字体"));
@@ -1079,6 +1398,26 @@ namespace DeskPins.Tests
             zoomMaxBox.Text = "201"; Check(System.Windows.Automation.AutomationProperties.GetHelpText(zoomMaxBox).Length > 0, "zoom font limit rejects values above 200 pixels"); zoomMaxBox.Text = "200";
             zoomMinBox.Text = "9"; zoomMaxBox.Text = "80";
             zoomMinBox.Text = "invalid"; Check(System.Windows.Automation.AutomationProperties.GetHelpText(zoomMinBox).Length > 0, "zoom font limit rejects non-numeric input"); zoomMinBox.Text = "9";
+            var addProtocol = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == Ui.Text("新增协议"));
+            addProtocol.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            addProtocol = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == Ui.Text("新增协议"));
+            addProtocol.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Func<System.Windows.Controls.TextBox[]> protocolBoxesNow = () => Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.TextBox>().Where(c => (System.Windows.Automation.AutomationProperties.GetName(c) ?? "").StartsWith(Ui.Text("链接协议") + " ")).OrderBy(c => System.Windows.Automation.AutomationProperties.GetName(c)).ToArray();
+            var protocolBoxes = protocolBoxesNow();
+            Check(protocolBoxes.Length == 2 && System.Windows.Automation.AutomationProperties.GetName(protocolBoxes[0]) == Ui.Text("链接协议") + " 1", "settings link protocol list adds editable rows");
+            protocolBoxes[0].Text = "aki-ue-workbench";
+            protocolBoxes[1].Text = "custom.app";
+            Check(zoomDraft.CustomLinkSchemes.SequenceEqual(new[] { "aki-ue-workbench", "custom.app" }), "settings link protocol list edits entries");
+            protocolBoxes[1].Text = "bad scheme!";
+            Check(System.Windows.Automation.AutomationProperties.GetHelpText(protocolBoxes[1]).Length > 0 && zoomDraft.CustomLinkSchemes.SequenceEqual(new[] { "aki-ue-workbench" }), "settings link protocol list rejects invalid entry");
+            protocolBoxes[1].Text = "AKI-UE-Workbench";
+            Check(System.Windows.Automation.AutomationProperties.GetHelpText(protocolBoxes[0]).Length > 0 && System.Windows.Automation.AutomationProperties.GetHelpText(protocolBoxes[1]).Length > 0, "settings link protocol list rejects duplicate entry");
+            protocolBoxes[1].Text = "custom.app";
+            var protocolDelete = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Button>().Where(c => c.Content?.ToString() == Ui.Text("删除")).ToArray();
+            Check(protocolDelete.Length == 2, "settings link protocol list exposes per-row delete buttons");
+            protocolDelete[1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            protocolBoxes = protocolBoxesNow();
+            Check(protocolBoxes.Length == 1 && protocolBoxes[0].Text == "aki-ue-workbench" && zoomDraft.CustomLinkSchemes.SequenceEqual(new[] { "aki-ue-workbench" }), "settings link protocol list deletes entries");
             Check(Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "取消").IsCancel, "settings supports Escape cancel");
             Layout(configuration, 900, 640, "settings-content-scrollbars"); UiTheme.ApplyThinScrollBars(configuration); configuration.UpdateLayout(); var settingsBars = VisualDescendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Primitives.ScrollBar>().ToArray();
             Check(settingsBars.Any(b => b.Visibility == Visibility.Visible) && settingsBars.Where(b => b.Visibility == Visibility.Visible).All(b => b.Orientation == System.Windows.Controls.Orientation.Vertical ? Math.Abs(b.ActualWidth - 6) < .1 : Math.Abs(b.ActualHeight - 6) < .1), "settings dialog scrollbars render at 6px");
@@ -1168,6 +1507,7 @@ namespace DeskPins.Tests
             Check(Ui.Text("保存") == "保存", "language dropdown returns to Chinese");
             Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "保存").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             Check(host.Library.Catalog.Settings.Language == "zh-CN", "settings save commits the selected language");
+            Check(host.Library.Catalog.Settings.CustomLinkSchemes.SequenceEqual(new[] { "aki-ue-workbench" }), "settings save commits custom link protocols");
             var savedName = host.Library.Catalog.Settings.Styles[0].Name; Field<Settings>(configuration, "settings").Styles[0].Name = "Unsaved mutation";
             Check(host.Library.Catalog.Settings.Styles[0].Name == savedName, "committed settings do not share the mutable editor draft");
             var reloadConfiguration = new SettingsWindow(host); var reloadDraft = Field<Settings>(reloadConfiguration, "settings"); reloadDraft.NetworkPort = 123;
@@ -1177,7 +1517,20 @@ namespace DeskPins.Tests
             Check(Descendants((DependencyObject)reloadConfiguration.Content).OfType<System.Windows.Controls.ListBox>().Single().Items.Count == 9 && Field<string>(reloadConfiguration, "statusMessage").Contains("missing-language"), "restore rebuilds controls even when the saved language cannot load");
             host.Library.Catalog.Settings.Language = restoredLanguage; Ui.LoadLanguage(restoredLanguage); reloadConfiguration.Close();
             foreach (var kind in new[] { "folders", "tags" }) { var collection = new CollectionsWindow(host, kind); Layout(collection, 444, 280, "collection-" + kind); Check(Descendants((DependencyObject)collection.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "关闭").IsCancel, "collection keyboard close " + kind); collection.Close(); }
-            var attachment = new AttachWindow(host, note); Descendants((DependencyObject)attachment.Content).OfType<System.Windows.Controls.ListBox>().Single().ItemsSource = new[] { new WindowInfo { Title = "Sample document — Editor", Class = "SampleEditor" } }; Layout(attachment, 524, 360, "attachment"); Check(Descendants((DependencyObject)attachment.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "确定").IsDefault, "attachment supports Enter confirm");
+            var attachmentCandidates = new[] { new WindowInfo { Handle = (IntPtr)101, Title = "Sample document — Editor", Class = "SampleEditor" }, new WindowInfo { Handle = (IntPtr)102, Title = "Browser", Class = "Chrome_WidgetWin" } };
+            var attachment = new AttachWindow(host, note, attachmentCandidates);
+            var attachmentList = Descendants((DependencyObject)attachment.Content).OfType<System.Windows.Controls.ListBox>().Single();
+            Check(attachmentList.Items.Count == 2, "attachment dialog lists candidate windows");
+            var attachSearch = Descendants((DependencyObject)attachment.Content).OfType<System.Windows.Controls.TextBox>().Single(t => System.Windows.Automation.AutomationProperties.GetName(t) == Ui.Text("搜索窗口"));
+            attachSearch.Text = "editor";
+            Check(attachmentList.Items.Count == 1 && ((WindowInfo)attachmentList.Items[0]).Title == "Sample document — Editor", "attachment search filters windows by title");
+            attachSearch.Text = "Chrome";
+            Check(attachmentList.Items.Count == 1 && ((WindowInfo)attachmentList.Items[0]).Title == "Browser", "attachment search filters windows by class");
+            attachSearch.Text = "missing";
+            Check(attachmentList.Items.Count == 0, "attachment search yields an empty list without matches");
+            attachSearch.Text = "";
+            Check(attachmentList.Items.Count == 2, "clearing attachment search restores candidate windows");
+            Layout(attachment, 524, 360, "attachment"); Check(Descendants((DependencyObject)attachment.Content).OfType<System.Windows.Controls.Button>().Single(c => c.Content?.ToString() == "确定").IsDefault, "attachment supports Enter confirm");
             var calendarHost = Field<System.Windows.Controls.Border>(manager, "calendarHost"); for (int category = 0; category <= 10; category++) { SelectCategory(categories, category); Layout(manager, 900, 520, "manager-category-" + category); Check(category == 0 ? homeView.ActualWidth >= 500 : notes.ActualWidth >= 200 && preview.ActualWidth >= 200, "minimum manager layout in category " + category); if (category == 1) { UiTheme.ApplyThinScrollBars(manager); manager.UpdateLayout(); var bar = VisualDescendants((DependencyObject)notes).OfType<System.Windows.Controls.Primitives.ScrollBar>().FirstOrDefault(b => b.Orientation == System.Windows.Controls.Orientation.Vertical); Check(bar != null && Math.Abs(bar.ActualWidth - 6) < .1, "manager list scrollbar renders at 6px"); } if (category == 6) { Check(notes.ActualHeight >= 120, "calendar keeps a usable note list at minimum size"); Check(calendarHost.ActualHeight <= 240, "compact calendar leaves room for the note list"); var lastDay = Descendants(calendarHost).OfType<System.Windows.Controls.Button>().Where(b => b.Tag is DateTime).OrderBy(b => (DateTime)b.Tag).Last(); Check(lastDay.TranslatePoint(new Point(0, lastDay.ActualHeight), calendarHost).Y <= calendarHost.ActualHeight + .5, "calendar shows the complete month without clipping"); } }
             var noteWindow = host.Windows.Values.First(w => w.TextEditor != null); noteWindow.Note.Scrollbar = true; noteWindow.ApplyModel(); new System.Windows.Documents.TextRange(noteWindow.TextEditor.Document.ContentStart, noteWindow.TextEditor.Document.ContentEnd).Text = string.Join("\n", Enumerable.Repeat("Scrollable note text", 40)); Layout(noteWindow, 180, 120, "note-text"); Check(noteWindow.TextEditor.ActualHeight > 50, "text note keeps editable body below title"); UiTheme.ApplyThinScrollBars(noteWindow); noteWindow.UpdateLayout(); var textBar = VisualDescendants((DependencyObject)noteWindow.Content).OfType<System.Windows.Controls.Primitives.ScrollBar>().FirstOrDefault(b => b.Orientation == System.Windows.Controls.Orientation.Vertical); Check(textBar != null && Math.Abs(textBar.ActualWidth - 6) < .1, "text note scrollbar renders at 6px"); noteWindow.ToggleRoll(); Layout(noteWindow, 260, 24, "note-rolled"); noteWindow.ToggleRoll();
             var imageWindow = host.Windows.Values.First(w => w.ImageEditor != null); Layout(imageWindow, 260, 190, "note-image"); Check(imageWindow.ImageEditor.ActualWidth >= 250, "image note keeps canvas scrollable"); imageWindow.ImageEditor.Width = 500; imageWindow.ImageEditor.Height = 400; Layout(imageWindow, 140, 100, "note-image-scrollbars"); UiTheme.ApplyThinScrollBars(imageWindow); imageWindow.UpdateLayout(); var imageBars = VisualDescendants((DependencyObject)imageWindow.Content).OfType<System.Windows.Controls.Primitives.ScrollBar>().Where(b => b.Visibility == Visibility.Visible).ToArray(); Check(imageBars.Any(b => b.Orientation == System.Windows.Controls.Orientation.Vertical && Math.Abs(b.ActualWidth - 6) < .1) && imageBars.Any(b => b.Orientation == System.Windows.Controls.Orientation.Horizontal && Math.Abs(b.ActualHeight - 6) < .1), "image note scrollbars render at 6px");
@@ -1194,6 +1547,9 @@ namespace DeskPins.Tests
             Func<System.Windows.Controls.Border> tabA = () => dockTabs.Children.OfType<System.Windows.Controls.Border>().First(r => Descendants(r).OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == dockStackA.Name));
             var firstTabTexts = Descendants(tabA()).OfType<System.Windows.Controls.TextBlock>().Select(t => t.Text).ToArray();
             Check(firstTabTexts.Contains(dockStackA.Name) && firstTabTexts.Contains("0"), "stack tab shows the name and note count");
+            var stableTab = tabA();
+            dock.Refresh();
+            Check(ReferenceEquals(stableTab, tabA()), "stack dock refresh preserves tab instances when data is unchanged");
             Func<System.Windows.Controls.Border> tabB = () => dockTabs.Children.OfType<System.Windows.Controls.Border>().First(r => Descendants(r).OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == dockStackB.Name));
             var dockRoot = Field<System.Windows.Controls.Border>(dock, "root");
             Check(SystemParameters.HighContrast || dockRoot.Background == Ui.Brush(UiTheme.DarkBarBackground), "stack dock uses a dark bar background");

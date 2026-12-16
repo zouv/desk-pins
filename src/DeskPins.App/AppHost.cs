@@ -53,11 +53,15 @@ namespace DeskPins.App
         private SoundPlayer sound;
         private Native.WinEventProc winEvent;
         private IntPtr winHook;
+        private Native.WinEventProc foregroundEvent;
+        private IntPtr foregroundHook;
+        private IntPtr lastExternalForeground;
         private readonly HashSet<string> attachedVisible = new HashSet<string>();
         // 旧 → 新；末尾为最近聚焦的便签。同层窗口按此顺序前置，置顶层优先于普通层由系统保证。
         private readonly List<string> focusOrder = new List<string>();
         private readonly DispatcherTimer attachmentDebounce;
         public bool Exiting { get; private set; }
+        public bool IsTestMode { get { return testMode; } }
         // 系统注销 / 关机期间窗口的关闭请求只保存数据，不能当成用户关闭便签；退出或会话结束后恢复为 false。
         public bool SessionEnding { get; private set; }
         public bool StorageFailed { get { return storageFailed; } }
@@ -72,7 +76,7 @@ namespace DeskPins.App
         public long WindowCreationMilliseconds;
         public static readonly Dictionary<string, string> DefaultShortcuts = new Dictionary<string, string>
         {
-            {"paste","Ctrl+V"},{"copy","Ctrl+C"},{"cut","Ctrl+X"},{"cycle","Ctrl+Tab"},{"cycle-back","Ctrl+Shift+Tab"},{"new","Ctrl+N"},{"new-color","Ctrl+Shift+N"},{"close","Ctrl+D"},{"delete","Ctrl+Shift+D"},{"top","Ctrl+T"},{"title","Ctrl+Shift+T"},{"lock","Ctrl+Shift+L"},{"roll","Alt+R"},
+            {"paste","Ctrl+V"},{"copy","Ctrl+C"},{"cut","Ctrl+X"},{"cycle","Ctrl+Tab"},{"cycle-back","Ctrl+Shift+Tab"},{"new","Ctrl+N"},{"new-color","Ctrl+Shift+N"},{"close","Ctrl+D"},{"delete","Ctrl+Shift+D"},{"top","Ctrl+T"},{"title","Ctrl+Shift+T"},{"lock","Ctrl+Shift+L"},{"roll","Alt+R"},{"solo","Ctrl+Shift+Y"},
             {"alarm","Ctrl+Shift+A"},{"sleep","Ctrl+L"},{"repeat","Ctrl+Shift+O"},{"tomorrow","Ctrl+G"},{"manage","Ctrl+M"},{"settings","Ctrl+O"},
             {"save","Ctrl+S"},{"save-all","Ctrl+Shift+S"},{"print","Ctrl+P"},{"find","Ctrl+F"},{"find-next","F3"},{"paste-plain","Ctrl+Shift+V"},{"copy-plain","Ctrl+Shift+C"},
             {"convert-image","Ctrl+Shift+K"},{"bold","Ctrl+B"},{"italic","Ctrl+I"},{"underline","Ctrl+U"},{"strike","Ctrl+H"},{"bullets","Ctrl+Shift+B"},{"checkbox","Alt+C"},{"link","Ctrl+Shift+H"},{"date","Ctrl+K"},{"rule","Ctrl+Enter"},{"undo","Ctrl+Z"},{"redo","Ctrl+Shift+Z"},{"size","Ctrl+Shift+X"},{"width","Ctrl+W"},{"skin","Alt+S"},
@@ -80,7 +84,7 @@ namespace DeskPins.App
         };
         public static readonly string[] ShortcutOrder =
         {
-            "paste", "copy", "cut", "cycle", "cycle-back", "new", "new-color", "close", "delete", "top", "title", "lock", "roll",
+            "paste", "copy", "cut", "cycle", "cycle-back", "new", "new-color", "close", "delete", "top", "title", "lock", "roll", "solo",
             "alarm", "sleep", "repeat", "tomorrow", "manage", "settings", "save", "save-all", "print", "find", "find-next",
             "paste-plain", "copy-plain", "convert-image", "bold", "italic", "underline", "strike", "bullets", "checkbox", "link", "date",
             "rule", "undo", "redo", "size", "width", "skin", "transfer", "source", "log", "send-many", "reply",
@@ -125,9 +129,14 @@ namespace DeskPins.App
         public void Sync()
         {
             if (Exiting) return; int created = 0; bool remaining = false;
+            Note soloNote;
+            if (solo != "" && (!Library.Notes.TryGetValue(solo, out soloNote) || soloNote.State != NoteState.Desktop)) solo = "";
             foreach (var n in Library.Notes.Values.ToArray())
             {
-                bool eligible = NoteEligible(n); bool visible = eligible && !hidden; NoteWindow window;
+                bool baseEligible = NoteBaseEligible(n);
+                bool groupActive = string.IsNullOrEmpty(n.TabGroupId) || IsGroupActive(n);
+                bool visible = baseEligible && groupActive && !hidden; NoteWindow window;
+                bool cache = baseEligible && (hidden || !groupActive);
                 if (visible)
                 {
                     if (Windows.TryGetValue(n.Id, out window)) { window.RefreshAppearance(); continue; }
@@ -140,7 +149,7 @@ namespace DeskPins.App
                     if (startupRestoring && created >= 1) { remaining = true; continue; }
                     created++; var measure = Stopwatch.StartNew(); window = new NoteWindow(this, n); WindowCreationMilliseconds += measure.ElapsedMilliseconds; Windows.Add(n.Id, window); if (!testMode) window.Show();
                 }
-                else if (eligible && hidden)
+                else if (cache)
                 {
                     if (Windows.TryGetValue(n.Id, out window))
                     {
@@ -158,17 +167,339 @@ namespace DeskPins.App
             foreach (var id in Windows.Keys.Where(id => !Library.Notes.ContainsKey(id)).ToArray()) { var w = Windows[id]; Windows.Remove(id); w.CloseInternal(false); }
             foreach (var id in hiddenWindows.Keys.Where(id => !Library.Notes.ContainsKey(id)).ToArray()) { var w = hiddenWindows[id]; hiddenWindows.Remove(id); w.CloseInternal(false); }
             focusOrder.RemoveAll(id => !Library.Notes.ContainsKey(id));
-            if (Library.Catalog.Stacks.Count > 0) { if (stackDock == null) { stackDock = new StackDockWindow(this); if (!testMode && !hidden) stackDock.Show(); } stackDock.Refresh(); }
+            if (Library.Catalog.Stacks.Count > 0)
+            {
+                if (stackDock == null) stackDock = new StackDockWindow(this);
+                stackDock.Refresh();
+                if (!testMode)
+                {
+                    bool shouldShow = !hidden && solo == "";
+                    if (shouldShow && !stackDock.IsVisible) stackDock.Show();
+                    else if (!shouldShow && stackDock.IsVisible) stackDock.Hide();
+                    // 桌面上没有任何可用便签时，显示便签快捷键后唯一可见内容是 Stack 栏，需要主动前置避免被其他窗口遮住。
+                    if (shouldShow && stackDock.IsVisible && Windows.Count == 0) Native.RaiseNoActivate(stackDock);
+                }
+            }
             else if (stackDock != null) { stackDock.Close(); stackDock = null; }
             if (startupRestoring) { if (remaining) QueueSync(); else startupRestoring = false; }
             if (tray != null) tray.Text = hidden ? "DeskPins · " + Ui.Text("便签已隐藏") : "DeskPins · " + Library.Notes.Count + " " + Ui.Text("张便签");
         }
-        private bool NoteEligible(Note n)
+        private bool SoloAllows(Note n)
         {
-            return n.State == NoteState.Desktop && (solo == "" || solo == n.Id) && (n.Attachment == null || attachedVisible.Contains(n.Id)) && (n.StackId == "" || Library.Catalog.Stacks.Any(s => s.Id == n.StackId && s.Expanded));
+            if (solo == "" || solo == n.Id) return true;
+            if (string.IsNullOrEmpty(n.TabGroupId)) return false;
+            Note soloNote;
+            return Library.Notes.TryGetValue(solo, out soloNote) && soloNote.TabGroupId == n.TabGroupId;
+        }
+        private bool NoteBaseEligible(Note n)
+        {
+            return n.State == NoteState.Desktop && SoloAllows(n) && (n.Attachment == null || attachedVisible.Contains(n.Id)) && (n.StackId == "" || Library.Catalog.Stacks.Any(s => s.Id == n.StackId && s.Expanded));
+        }
+        private bool NoteEligible(Note n) { return NoteBaseEligible(n) && (string.IsNullOrEmpty(n.TabGroupId) || IsGroupActive(n)); }
+        public List<Note> TabGroupMembers(string groupId)
+        {
+            if (string.IsNullOrEmpty(groupId)) return new List<Note>();
+            return Library.Notes.Values.Where(n => n.TabGroupId == groupId && n.State == NoteState.Desktop)
+                .OrderBy(n => n.TabOrder).ThenBy(n => n.Number).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
+        }
+        private string GroupActiveId(string groupId, List<Note> members)
+        {
+            if (string.IsNullOrEmpty(groupId) || members == null || members.Count == 0) return "";
+            string active;
+            if (!Library.Catalog.TabGroupActive.TryGetValue(groupId, out active) || !members.Any(m => m.Id == active))
+            {
+                active = members[0].Id;
+                Library.Catalog.TabGroupActive[groupId] = active;
+            }
+            return active;
+        }
+        public string ActiveGroupTabId(string groupId) { return GroupActiveId(groupId, TabGroupMembers(groupId)); }
+        private bool IsGroupActive(Note n)
+        {
+            if (string.IsNullOrEmpty(n.TabGroupId)) return true;
+            return ActiveGroupTabId(n.TabGroupId) == n.Id;
+        }
+        private void SyncGroupStack(List<Note> ordered)
+        {
+            if (ordered == null || ordered.Count == 0) return;
+            string stackId = ordered[0].StackId;
+            foreach (var member in ordered)
+            {
+                if (member.StackId != stackId) { member.StackId = stackId; Library.Save(member); }
+            }
+        }
+        private void AssignTabGroup(List<Note> ordered, string groupId)
+        {
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var member = ordered[i];
+                if (member.TabGroupId != groupId || member.TabOrder != i)
+                {
+                    member.TabGroupId = groupId; member.TabOrder = i; Library.Save(member);
+                }
+            }
+            SyncGroupStack(ordered);
+        }
+        private void NormalizeGroup(string groupId)
+        {
+            if (string.IsNullOrEmpty(groupId)) return;
+            var members = TabGroupMembers(groupId);
+            if (members.Count <= 1)
+            {
+                if (members.Count == 1) { var single = members[0]; single.TabGroupId = ""; single.TabOrder = 0; Library.Save(single); }
+                Library.Catalog.TabGroupActive.Remove(groupId);
+                return;
+            }
+            for (int i = 0; i < members.Count; i++) if (members[i].TabOrder != i) { members[i].TabOrder = i; Library.Save(members[i]); }
+            SyncGroupStack(members);
+            Library.Catalog.TabGroupActive[groupId] = GroupActiveId(groupId, members);
+        }
+        public void SetNoteStack(Note n, string stackId)
+        {
+            if (n == null) return;
+            FlushNote(n);
+            var targets = string.IsNullOrEmpty(n.TabGroupId) ? new List<Note> { n } : TabGroupMembers(n.TabGroupId);
+            if (targets.Count == 0) targets.Add(n);
+            foreach (var member in targets) if (member.StackId != stackId) { member.StackId = stackId; Library.Save(member); }
+            Sync();
+        }
+        public void CreateTabGroup(IEnumerable<Note> notes)
+        {
+            var list = notes == null ? new List<Note>() : notes.Where(n => n != null && Library.Notes.ContainsKey(n.Id) && n.State == NoteState.Desktop).Distinct().ToList();
+            if (list.Count < 2) return;
+            FlushAll();
+            var oldGroups = new HashSet<string>(list.Where(n => !string.IsNullOrEmpty(n.TabGroupId)).Select(n => n.TabGroupId));
+            string groupId = Guid.NewGuid().ToString("N");
+            AssignTabGroup(list, groupId);
+            var activeMember = list.FirstOrDefault(n => Windows.ContainsKey(n.Id));
+            Library.Catalog.TabGroupActive[groupId] = activeMember != null ? activeMember.Id : list[0].Id;
+            foreach (var old in oldGroups) NormalizeGroup(old);
+            Library.SaveCatalog();
+            Sync();
+        }
+        public void AddNoteToGroup(Note note, Note target)
+        {
+            if (note == null || target == null || note.Id == target.Id) return;
+            if (note.State != NoteState.Desktop || target.State != NoteState.Desktop) return;
+            if (!string.IsNullOrEmpty(target.TabGroupId) && target.TabGroupId == note.TabGroupId) return;
+            FlushNote(note); FlushNote(target);
+            string oldGroup = note.TabGroupId;
+            if (!string.IsNullOrEmpty(oldGroup)) { note.TabGroupId = ""; note.TabOrder = 0; Library.Save(note); }
+            if (string.IsNullOrEmpty(target.TabGroupId))
+            {
+                string groupId = Guid.NewGuid().ToString("N");
+                AssignTabGroup(new List<Note> { target, note }, groupId);
+                Library.Catalog.TabGroupActive[groupId] = target.Id;
+            }
+            else
+            {
+                string groupId = target.TabGroupId;
+                var members = TabGroupMembers(groupId);
+                int index = members.FindIndex(m => m.Id == target.Id);
+                int insert = index < 0 ? members.Count : index + 1;
+                members.Insert(Math.Max(0, Math.Min(insert, members.Count)), note);
+                AssignTabGroup(members, groupId);
+                GroupActiveId(groupId, members);
+            }
+            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup);
+            Library.SaveCatalog();
+            Sync();
+        }
+        public void ActivateGroupTab(Note current, string targetId)
+        {
+            if (current == null || string.IsNullOrEmpty(current.TabGroupId)) return;
+            string groupId = current.TabGroupId;
+            var target = TabGroupMembers(groupId).FirstOrDefault(m => m.Id == targetId);
+            if (target == null || target.Id == current.Id) return;
+            FlushNote(current);
+            NoteWindow window;
+            if (Windows.TryGetValue(current.Id, out window))
+            {
+                target.Left = window.Left; target.Top = window.Top; target.Width = window.Width;
+                target.Rolled = current.Rolled;
+                if (!target.Rolled) { target.Height = window.Height; target.ExpandedHeight = window.Height; }
+            }
+            Library.Catalog.TabGroupActive[groupId] = target.Id;
+            Library.Save(target);
+            Library.SaveCatalog();
+            Sync();
+            if (!testMode && Windows.TryGetValue(target.Id, out window))
+            {
+                Native.ActivateWindow(window);
+                if (window.TextEditor != null) window.TextEditor.Focus(); else if (window.ImageEditor != null) window.ImageEditor.Focus();
+            }
+        }
+        public void MoveTabRelativeTo(string sourceId, string targetId, bool after)
+        {
+            Note source, target;
+            if (!Library.Notes.TryGetValue(sourceId ?? "", out source) || source.State != NoteState.Desktop) return;
+            if (!Library.Notes.TryGetValue(targetId ?? "", out target) || target.State != NoteState.Desktop || target.Id == source.Id) return;
+            FlushNote(source); FlushNote(target);
+            string sourceGroup = source.TabGroupId, targetGroup = target.TabGroupId;
+            if (!string.IsNullOrEmpty(sourceGroup) && sourceGroup == targetGroup)
+            {
+                var ordered = TabGroupMembers(sourceGroup);
+                ordered.RemoveAll(m => m.Id == source.Id);
+                int targetIndex = ordered.FindIndex(m => m.Id == target.Id);
+                if (targetIndex < 0) targetIndex = ordered.Count - 1;
+                int insert = after ? targetIndex + 1 : targetIndex;
+                ordered.Insert(Math.Max(0, Math.Min(insert, ordered.Count)), source);
+                AssignTabGroup(ordered, sourceGroup);
+                Library.SaveCatalog(); Sync(); return;
+            }
+            string oldGroup = sourceGroup;
+            if (!string.IsNullOrEmpty(oldGroup)) { source.TabGroupId = ""; source.TabOrder = 0; Library.Save(source); }
+            if (string.IsNullOrEmpty(targetGroup))
+            {
+                string groupId = Guid.NewGuid().ToString("N");
+                var ordered = after ? new List<Note> { target, source } : new List<Note> { source, target };
+                AssignTabGroup(ordered, groupId);
+                Library.Catalog.TabGroupActive[groupId] = target.Id;
+            }
+            else
+            {
+                var members = TabGroupMembers(targetGroup);
+                int targetIndex = members.FindIndex(m => m.Id == target.Id);
+                if (targetIndex < 0) targetIndex = members.Count - 1;
+                int insert = after ? targetIndex + 1 : targetIndex;
+                members.Insert(Math.Max(0, Math.Min(insert, members.Count)), source);
+                AssignTabGroup(members, targetGroup);
+                GroupActiveId(targetGroup, members);
+            }
+            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup);
+            Library.SaveCatalog();
+            Sync();
+        }
+        public void MoveTabToGroupEnd(string sourceId, string targetNoteId)
+        {
+            Note source, target;
+            if (!Library.Notes.TryGetValue(sourceId ?? "", out source) || source.State != NoteState.Desktop) return;
+            if (!Library.Notes.TryGetValue(targetNoteId ?? "", out target) || target.State != NoteState.Desktop) return;
+            if (string.IsNullOrEmpty(target.TabGroupId)) { MoveTabRelativeTo(sourceId, targetNoteId, true); return; }
+            if (source.Id == target.Id) return;
+            FlushNote(source); FlushNote(target);
+            string destinationGroup = target.TabGroupId, oldGroup = source.TabGroupId;
+            if (oldGroup == destinationGroup)
+            {
+                var ordered = TabGroupMembers(destinationGroup);
+                ordered.RemoveAll(m => m.Id == source.Id);
+                ordered.Add(source);
+                AssignTabGroup(ordered, destinationGroup);
+                Library.SaveCatalog(); Sync(); return;
+            }
+            if (!string.IsNullOrEmpty(oldGroup)) { source.TabGroupId = ""; source.TabOrder = 0; Library.Save(source); }
+            var members = TabGroupMembers(destinationGroup);
+            members.Add(source);
+            AssignTabGroup(members, destinationGroup);
+            GroupActiveId(destinationGroup, members);
+            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup);
+            Library.SaveCatalog();
+            Sync();
+        }
+        public void MergeNoteInto(Note source, Note target, int insertIndex = -1)
+        {
+            if (source == null || target == null || source.Id == target.Id) return;
+            if (source.State != NoteState.Desktop || target.State != NoteState.Desktop) return;
+            if (!string.IsNullOrEmpty(source.TabGroupId) && source.TabGroupId == target.TabGroupId) return;
+            FlushNote(source); FlushNote(target);
+            var moving = string.IsNullOrEmpty(source.TabGroupId) ? new List<Note> { source } : TabGroupMembers(source.TabGroupId);
+            moving = moving.Where(m => m.Id != target.Id).ToList();
+            if (moving.Count == 0) return;
+            string oldGroup = source.TabGroupId;
+            foreach (var member in moving) { member.TabGroupId = ""; member.TabOrder = 0; Library.Save(member); }
+            string destinationGroup;
+            if (string.IsNullOrEmpty(target.TabGroupId))
+            {
+                destinationGroup = Guid.NewGuid().ToString("N");
+                var ordered = new List<Note> { target };
+                ordered.AddRange(moving);
+                AssignTabGroup(ordered, destinationGroup);
+                Library.Catalog.TabGroupActive[destinationGroup] = target.Id;
+            }
+            else
+            {
+                destinationGroup = target.TabGroupId;
+                var ordered = TabGroupMembers(destinationGroup);
+                string existingActive = GroupActiveId(destinationGroup, ordered);
+                int slot = insertIndex >= 0 && insertIndex <= ordered.Count ? insertIndex : ordered.FindIndex(m => m.Id == target.Id) + 1;
+                if (slot < 0) slot = ordered.Count;
+                ordered.InsertRange(Math.Max(0, Math.Min(slot, ordered.Count)), moving);
+                AssignTabGroup(ordered, destinationGroup);
+                Library.Catalog.TabGroupActive[destinationGroup] = ordered.Any(m => m.Id == existingActive) ? existingActive : target.Id;
+            }
+            if (!string.IsNullOrEmpty(oldGroup) && oldGroup != destinationGroup) NormalizeGroup(oldGroup);
+            Library.SaveCatalog();
+            Sync();
+        }
+        public void UpdateTitleDragIndicator(NoteWindow source, int screenX, int screenY)
+        {
+            NoteWindow target = null;
+            foreach (var w in Windows.Values)
+            {
+                if (ReferenceEquals(w, source) || !w.IsVisible) continue;
+                if (Native.IsTitleBarPoint(w, screenX, screenY, NoteWindow.TitleBarHeight)) { target = w; break; }
+            }
+            foreach (var w in Windows.Values) if (!ReferenceEquals(w, target)) w.HideDropIndicator();
+            if (target == null) return;
+            double x;
+            if (Native.TryGetCursorInWindow(target, out x, out _)) target.ShowDropIndicatorFromWindowX(x);
+        }
+        public void HideTitleDragIndicators() { foreach (var w in Windows.Values) w.HideDropIndicator(); }
+        public bool TryMergeDraggedWindow(NoteWindow source)
+        {
+            if (source == null) return false;
+            int x, y;
+            if (!Native.TryGetCursorPoint(out x, out y)) return false;
+            var target = Windows.Values.FirstOrDefault(w => !ReferenceEquals(w, source) && w.IsVisible && Native.IsTitleBarPoint(w, x, y, NoteWindow.TitleBarHeight));
+            if (target == null) return false;
+            int slot = -1;
+            double windowX;
+            if (!string.IsNullOrEmpty(target.Note.TabGroupId) && Native.TryGetCursorInWindow(target, out windowX, out _)) slot = target.DropSlotFromWindowX(windowX);
+            HideTitleDragIndicators();
+            MergeNoteInto(source.Note, target.Note, slot);
+            return true;
+        }
+        public void DetachGroupTab(string noteId, Point? position)
+        {
+            Note n;
+            if (!Library.Notes.TryGetValue(noteId ?? "", out n) || string.IsNullOrEmpty(n.TabGroupId)) return;
+            FlushNote(n);
+            string oldGroup = n.TabGroupId;
+            NoteWindow window;
+            if (Windows.TryGetValue(n.Id, out window) || hiddenWindows.TryGetValue(n.Id, out window))
+            {
+                n.Width = window.Width;
+                if (!n.Rolled) { n.Height = window.Height; n.ExpandedHeight = window.Height; }
+                n.Left = position.HasValue ? position.Value.X : window.Left + 24;
+                n.Top = position.HasValue ? position.Value.Y : window.Top + 44;
+            }
+            n.TabGroupId = ""; n.TabOrder = 0;
+            Library.Save(n);
+            NormalizeGroup(oldGroup);
+            Library.SaveCatalog();
+            Sync();
+            if (!testMode && Windows.TryGetValue(n.Id, out window))
+            {
+                Native.ActivateWindow(window);
+                if (window.TextEditor != null) window.TextEditor.Focus(); else if (window.ImageEditor != null) window.ImageEditor.Focus();
+            }
         }
         public Note New(NoteKind? kind = null, bool paste = false) { hidden = false; solo = ""; var n = Library.Create(kind ?? Library.Catalog.Settings.DefaultKind); Sync(); Focus(n); if (paste) { NoteWindow w; if (Windows.TryGetValue(n.Id, out w)) Paste(w); } return n; }
-        public void Focus(Note n) { hidden = false; solo = ""; if (n.State != NoteState.Desktop) Library.Move(n, NoteState.Desktop); var stack = Library.Catalog.Stacks.FirstOrDefault(s => s.Id == n.StackId); if (stack != null) stack.Expanded = true; Sync(); NoteWindow w; if (Windows.TryGetValue(n.Id, out w)) { if (!testMode) { w.Show(); Native.ShowWindow(new WindowInteropHelper(w).Handle, 5); w.Activate(); } if (w.TextEditor != null) w.TextEditor.Focus(); else if (w.ImageEditor != null) w.ImageEditor.Focus(); } BringStacksForward(); }
+        public void Focus(Note n)
+        {
+            hidden = false; solo = "";
+            if (n.State != NoteState.Desktop) Library.Move(n, NoteState.Desktop);
+            if (!string.IsNullOrEmpty(n.TabGroupId))
+            {
+                var members = TabGroupMembers(n.TabGroupId);
+                if (members.Count > 0 && GroupActiveId(n.TabGroupId, members) != n.Id)
+                {
+                    Library.Catalog.TabGroupActive[n.TabGroupId] = n.Id;
+                    Library.SaveCatalog();
+                }
+            }
+            var stack = Library.Catalog.Stacks.FirstOrDefault(s => s.Id == n.StackId); if (stack != null) stack.Expanded = true; Sync(); NoteWindow w; if (Windows.TryGetValue(n.Id, out w)) { if (!testMode) { w.Show(); Native.ShowWindow(new WindowInteropHelper(w).Handle, 5); w.Activate(); } if (w.TextEditor != null) w.TextEditor.Focus(); else if (w.ImageEditor != null) w.ImageEditor.Focus(); } BringStacksForward();
+        }
         public void Cycle(Note n, int step) { var notes = Windows.Values.Select(w => w.Note).ToList(); int i = notes.FindIndex(x => x.Id == n.Id); if (notes.Count > 0) Focus(notes[(i + step + notes.Count) % notes.Count]); }
         public void ReloadWindow(Note n) { NoteWindow w; if (Windows.TryGetValue(n.Id, out w) || hiddenWindows.TryGetValue(n.Id, out w)) w.ReloadContent(); }
         public void ReloadPosition(Note n) { NoteWindow w; if (Windows.TryGetValue(n.Id, out w) || hiddenWindows.TryGetValue(n.Id, out w)) w.ApplyModel(); }
@@ -247,11 +578,7 @@ namespace DeskPins.App
         public void ToggleAll()
         {
             FlushAll(); visibilityChanging = true;
-            try
-            {
-                hidden = !hidden; Sync();
-                if (!testMode && stackDock != null) { if (hidden) stackDock.Hide(); else stackDock.Show(); }
-            }
+            try { hidden = !hidden; Sync(); }
             finally { visibilityChanging = false; }
         }
         public void SetHidden(bool value) { if (hidden != value) ToggleAll(); }
@@ -335,7 +662,7 @@ namespace DeskPins.App
             if (notes.Length == 0) return; var window = new Window { Title = Ui.Text("设置标签"), Width = 380, Height = 420, WindowStartupLocation = WindowStartupLocation.CenterScreen, ShowInTaskbar = false }; var panel = new DockPanel { Margin = new Thickness(12) }; var buttons = new WrapPanel(); DockPanel.SetDock(buttons, Dock.Bottom); panel.Children.Add(buttons); var list = new StackPanel(); panel.Children.Add(new ScrollViewer { Content = list }); var checks = new Dictionary<string, CheckBox>(); Action refresh = () => { list.Children.Clear(); checks.Clear(); foreach (var t in Library.Catalog.Tags) { var c = new CheckBox { Content = t.Name, IsChecked = notes.All(n => n.Tags.Contains(t.Id)), Foreground = Ui.Brush(t.Color), Margin = new Thickness(4, 7, 4, 7) }; checks[t.Id] = c; list.Children.Add(c); } };
             Action<bool> apply = replace => { foreach (var n in notes) { if (replace) n.Tags.Clear(); foreach (var pair in checks.Where(p => p.Value.IsChecked == true)) if (!n.Tags.Contains(pair.Key)) n.Tags.Add(pair.Key); Library.Save(n); } window.Close(); }; buttons.Children.Add(Ui.Button("新增标签", () => { Collections("tags"); refresh(); })); buttons.Children.Add(Ui.Button("添加", () => apply(false))); buttons.Children.Add(Ui.Button("替换", () => apply(true))); buttons.Children.Add(Ui.Button("清空", () => { foreach (var n in notes) { n.Tags.Clear(); Library.Save(n); } window.Close(); })); refresh(); window.Content = panel; window.ShowDialog();
         }
-        public void NewStack(Note n) { var name = Ui.Ask("新建堆叠", "名称", Ui.Text("新堆叠")); if (name == null) return; var stack = new NoteStack { Name = name, Color = NoteStack.AutoColor(Library.Catalog.Stacks) }; Library.Catalog.Stacks.Add(stack); n.StackId = stack.Id; Library.Save(n); Library.SaveCatalog(); }
+        public void NewStack(Note n) { var name = Ui.Ask("新建堆叠", "名称", Ui.Text("新堆叠")); if (name == null) return; var stack = new NoteStack { Name = name, Color = NoteStack.AutoColor(Library.Catalog.Stacks) }; Library.Catalog.Stacks.Add(stack); Library.SaveCatalog(); SetNoteStack(n, stack.Id); }
         public string FolderPath(Folder f) { var result = f.Name; var visited = new HashSet<string> { f.Id }; while (f.ParentId != "") { f = Library.Catalog.Folders.FirstOrDefault(x => x.Id == f.ParentId); if (f == null || !visited.Add(f.Id)) break; result = f.Name + " / " + result; } return result; }
         public void EnsureUnlocked(Folder f) { if (f.Encrypted && Library.SessionPassword == null) Unlock(); if (f.Encrypted && Library.SessionPassword == null) throw new OperationCanceledException("未解锁加密存储。"); }
         public void Unlock() { var password = Ui.Ask("解锁加密存储", Library.Catalog.Settings.PasswordVerifier == "" ? "设置密码（请妥善保管）" : "输入密码", "", true); if (password != null) Library.Unlock(password); }
@@ -450,7 +777,26 @@ namespace DeskPins.App
             if (disposed || testMode) return; var due = Library.NextDue(); long delay = due.HasValue ? Math.Max(50, (long)(due.Value - DateTime.UtcNow).TotalMilliseconds) : int.MaxValue; delay = Math.Min(int.MaxValue, delay); if (Library.Catalog.Settings.BackupHours > 0) delay = Math.Min(delay, Math.Max(1000, (long)(Library.Catalog.Settings.LastBackupUtc.AddHours(Library.Catalog.Settings.BackupHours) - DateTime.UtcNow).TotalMilliseconds));
             if (timer == null) timer = new Timer(o => Application.Current.Dispatcher.BeginInvoke(new Action(Tick))); timer.Change((int)delay, Timeout.Infinite);
         }
-        private void Tick() { if (disposed) return; try { Library.Tick(DateTime.UtcNow); var s = Library.Catalog.Settings; if (s.BackupHours > 0 && DateTime.UtcNow - s.LastBackupUtc > TimeSpan.FromHours(s.BackupHours)) { FlushAll(); string dir = Path.Combine(Path.GetDirectoryName(Library.Repository.FilePath), "backups"); Directory.CreateDirectory(dir); Library.Repository.Backup(Path.Combine(dir, "DeskPins-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".db")); s.LastBackupUtc = DateTime.UtcNow; Library.SaveCatalog(); } if (s.ClosedRetentionDays > 0) foreach (var n in Library.Notes.Values.Where(n => n.State == NoteState.Closed && DateTime.UtcNow - n.StateUtc > TimeSpan.FromDays(s.ClosedRetentionDays)).ToArray()) Library.Delete(n); Schedule(); } catch (Exception ex) { Log(ex.Message); } }
+        private void Tick() { if (disposed) return; try { Library.Tick(DateTime.UtcNow); var s = Library.Catalog.Settings; if (s.BackupHours > 0 && DateTime.UtcNow - s.LastBackupUtc > TimeSpan.FromHours(s.BackupHours)) { FlushAll(); string dir = Path.Combine(Path.GetDirectoryName(Library.Repository.FilePath), "backups"); Directory.CreateDirectory(dir); Library.Repository.Backup(Path.Combine(dir, "DeskPins-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".db")); s.LastBackupUtc = DateTime.UtcNow; Library.SaveCatalog(); if (s.BackupRetentionDays > 0) PruneAutomaticBackups(dir, s.BackupRetentionDays, DateTime.UtcNow); } if (s.ClosedRetentionDays > 0) foreach (var n in Library.Notes.Values.Where(n => n.State == NoteState.Closed && DateTime.UtcNow - n.StateUtc > TimeSpan.FromDays(s.ClosedRetentionDays)).ToArray()) Library.Delete(n); Schedule(); } catch (Exception ex) { Log(ex.Message); } }
+        public static int PruneAutomaticBackups(string directory, int retentionDays, DateTime utcNow)
+        {
+            if (retentionDays <= 0 || string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return 0;
+            var cutoff = utcNow.AddDays(-retentionDays);
+            int removed = 0;
+            foreach (var file in Directory.EnumerateFiles(directory, "DeskPins-*.db"))
+            {
+                string stem = Path.GetFileNameWithoutExtension(file);
+                if (stem.Length != 24 || !stem.StartsWith("DeskPins-", StringComparison.OrdinalIgnoreCase) || stem[17] != '-') continue;
+                DateTime stamp;
+                if (!DateTime.TryParseExact(stem.Substring(9), "yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out stamp)) continue;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) < cutoff) { File.Delete(file); removed++; }
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            return removed;
+        }
         private void PowerChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) Application.Current.Dispatcher.BeginInvoke(new Action(Tick)); }
         public static List<string> ApplySteps(IEnumerable<KeyValuePair<string, Action>> steps)
         {
@@ -487,9 +833,10 @@ namespace DeskPins.App
             try
             {
                 if (winHook != IntPtr.Zero) { Native.UnhookWinEvent(winHook); winHook = IntPtr.Zero; }
+                if (foregroundHook != IntPtr.Zero) { Native.UnhookWinEvent(foregroundHook); foregroundHook = IntPtr.Zero; }
                 if (Library.Notes.Values.Any(n => n.Attachment != null)) EnsureAttachmentHook();
                 if (languageChanged && languageLoaded) { RefreshLanguageSurfaces(); appliedLanguage = Ui.CurrentLanguage; }
-                else { foreach (var w in Windows.Values) w.RefreshAppearance(); foreach (var w in hiddenWindows.Values) w.RefreshAppearance(); if (stackDock != null) stackDock.Refresh(); }
+                else { foreach (var w in Windows.Values) w.RefreshAppearance(); foreach (var w in hiddenWindows.Values) w.RefreshAppearance(); if (stackDock != null) stackDock.Refresh(); if (manager != null) manager.RefreshEditorSettings(); }
             }
             catch (Exception ex) { errors.Add(Ui.Text("界面与附着") + ": " + ex.Message); }
             return errors;
@@ -513,6 +860,8 @@ namespace DeskPins.App
             if (s.NetworkPort < 1 || s.NetworkPort > 65535 || s.SmtpPort < 1 || s.SmtpPort > 65535) throw new ArgumentException(Ui.Text("端口需在 1–65535 范围内。"));
             if (s.TomorrowHour < 0 || s.TomorrowHour > 23 || s.SnoozeMinutes < 1) throw new ArgumentException(Ui.Text("明天唤醒小时需为 0–23，稍后提醒分钟数需大于零。"));
             if (string.IsNullOrWhiteSpace(s.DefaultFontName)) throw new ArgumentException(Ui.Text("字体名称不能为空。"));
+            if (s.BackupRetentionDays < 0) throw new ArgumentException(Ui.Text("自动备份保留天数不能小于零。"));
+            if (s.CustomLinkSchemes != null && s.CustomLinkSchemes.Any(scheme => !LinkPolicy.IsValidScheme(LinkPolicy.NormalizeScheme(scheme)))) throw new ArgumentException(Ui.Text("链接协议格式无效。"));
             if (double.IsNaN(s.DefaultFontSize) || double.IsInfinity(s.DefaultFontSize) || s.DefaultFontSize < 1 || s.DefaultFontSize > 200 || s.DefaultFontSize != Math.Round(s.DefaultFontSize)) throw new ArgumentException(Ui.Text("默认字号需为 1–200 px 之间的整数。"));
             if (double.IsNaN(s.ZoomMinFontSize) || double.IsNaN(s.ZoomMaxFontSize) || double.IsInfinity(s.ZoomMinFontSize) || double.IsInfinity(s.ZoomMaxFontSize) || s.ZoomMinFontSize < 1 || s.ZoomMaxFontSize > 200 || s.ZoomMinFontSize > s.ZoomMaxFontSize || s.ZoomMinFontSize != Math.Round(s.ZoomMinFontSize) || s.ZoomMaxFontSize != Math.Round(s.ZoomMaxFontSize)) throw new ArgumentException(Ui.Text("滚轮缩放字号需在 1–200 px 之间，且最小字号不能大于最大字号。"));
             var gestures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -526,11 +875,54 @@ namespace DeskPins.App
         public string ActionFor(Key key, ModifierKeys mods) { foreach (var pair in DefaultShortcuts) { string text = ShortcutFor(pair.Key); if (string.IsNullOrWhiteSpace(text)) continue; Key parsedKey; ModifierKeys parsedMods; if (Ui.TryParseGesture(text, out parsedKey, out parsedMods) && parsedKey == key && parsedMods == mods) return pair.Key; } if (key == Key.F2 && mods == ModifierKeys.None && !string.IsNullOrWhiteSpace(ShortcutFor("title"))) return "title"; return null; }
         public void UpdateAttachments()
         {
-            if (disposed) return; var attached = Library.Notes.Values.Where(n => n.Attachment != null && n.State == NoteState.Desktop).ToArray(); attachedVisible.Clear(); if (attached.Length > 0) { var windows = Native.Windows(); foreach (var n in attached) { var window = windows.FirstOrDefault(w => !OwnsWindow(w.Handle) && WindowMatch.Wildcard(w.Title, n.Attachment.TitlePattern) && WindowMatch.Wildcard(w.Class, n.Attachment.ClassPattern)); if (window != null) { attachedVisible.Add(n.Id); if (n.Attachment.Relative) { n.Left = window.Bounds.Left + n.Attachment.OffsetX; n.Top = window.Bounds.Top + n.Attachment.OffsetY; ReloadPosition(n); } } } if (!testMode) EnsureAttachmentHook(); }
+            if (disposed) return;
+            var attached = Library.Notes.Values.Where(n => n.Attachment != null && n.State == NoteState.Desktop).ToArray();
+            var foreground = Native.ForegroundWindowHandle;
+            if (foreground != IntPtr.Zero && !OwnsWindow(foreground)) lastExternalForeground = foreground;
+            UpdateAttachmentVisibility(Native.Windows(), lastExternalForeground);
+            if (attached.Length > 0 && !testMode) EnsureAttachmentHook();
             Sync();
         }
-        private void EnsureAttachmentHook() { if (winHook != IntPtr.Zero) return; winEvent = (h, ev, w, obj, child, thread, time) => { if (obj != 0 || w == IntPtr.Zero || disposed || OwnsWindow(w)) return; Application.Current.Dispatcher.BeginInvoke(new Action(() => { attachmentDebounce.Stop(); attachmentDebounce.Start(); })); }; winHook = Native.SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, winEvent, 0, 0, 2); }
-        public bool OwnsWindow(IntPtr h) { return h == source.Handle || Windows.Values.Any(w => new WindowInteropHelper(w).Handle == h) || hiddenWindows.Values.Any(w => new WindowInteropHelper(w).Handle == h) || (stackDock != null && new WindowInteropHelper(stackDock).Handle == h) || (manager != null && new WindowInteropHelper(manager).Handle == h) || (settingsWindow != null && new WindowInteropHelper(settingsWindow).Handle == h); }
+        private void UpdateAttachmentVisibility(IEnumerable<WindowInfo> windows, IntPtr activeHandle)
+        {
+            var attached = Library.Notes.Values.Where(n => n.Attachment != null && n.State == NoteState.Desktop).ToArray();
+            attachedVisible.Clear();
+            if (activeHandle == IntPtr.Zero || attached.Length == 0) return;
+            var window = windows.FirstOrDefault(w => w.Handle == activeHandle && !OwnsWindow(w.Handle));
+            if (window == null) return;
+            foreach (var n in attached)
+            {
+                if (!WindowMatch.Wildcard(window.Title, n.Attachment.TitlePattern) || !WindowMatch.Wildcard(window.Class, n.Attachment.ClassPattern)) continue;
+                attachedVisible.Add(n.Id);
+                if (n.Attachment.Relative)
+                {
+                    n.Left = window.Bounds.Left + n.Attachment.OffsetX;
+                    n.Top = window.Bounds.Top + n.Attachment.OffsetY;
+                    ReloadPosition(n);
+                }
+            }
+        }
+        private void QueueAttachmentUpdate() { Application.Current.Dispatcher.BeginInvoke(new Action(() => { attachmentDebounce.Stop(); attachmentDebounce.Start(); })); }
+        private void EnsureAttachmentHook()
+        {
+            if (winHook == IntPtr.Zero)
+            {
+                winEvent = (h, ev, w, obj, child, thread, time) => { if (obj != 0 || w == IntPtr.Zero || disposed || OwnsWindow(w)) return; QueueAttachmentUpdate(); };
+                winHook = Native.SetWinEventHook(0x8000, 0x800B, IntPtr.Zero, winEvent, 0, 0, 2);
+            }
+            if (foregroundHook == IntPtr.Zero)
+            {
+                foregroundEvent = (h, ev, w, obj, child, thread, time) =>
+                {
+                    if (disposed) return;
+                    var fg = w != IntPtr.Zero ? w : Native.ForegroundWindowHandle;
+                    if (fg != IntPtr.Zero && !OwnsWindow(fg)) lastExternalForeground = fg;
+                    QueueAttachmentUpdate();
+                };
+                foregroundHook = Native.SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, foregroundEvent, 0, 0, 2);
+            }
+        }
+        public bool OwnsWindow(IntPtr h) { if (h == IntPtr.Zero) return false; if (Native.IsOwnProcessWindow(h)) return true; return h == source.Handle || Windows.Values.Any(w => new WindowInteropHelper(w).Handle == h) || hiddenWindows.Values.Any(w => new WindowInteropHelper(w).Handle == h) || (stackDock != null && new WindowInteropHelper(stackDock).Handle == h) || (manager != null && new WindowInteropHelper(manager).Handle == h) || (settingsWindow != null && new WindowInteropHelper(settingsWindow).Handle == h); }
         private async Task ReceiveLoop(TcpListener current)
         {
             while (!disposed && listener == current) { TcpClient client; try { client = await current.AcceptTcpClientAsync(); } catch (ObjectDisposedException) { break; } catch (SocketException) { break; } _ = Task.Run(() => { using (client) { try { client.ReceiveTimeout = 5000; var text = Transfer.ReadFrame(client.GetStream()); var n = Transfer.DecodeSticky(text); var sourceAddress = ((IPEndPoint)client.Client.RemoteEndPoint).Address; n.Source = sourceAddress.ToString(); if (Library.Catalog.Settings.UseDns) { try { n.Source = Dns.GetHostEntry(sourceAddress).HostName; } catch (SocketException) { } } Application.Current.Dispatcher.BeginInvoke(new Action(() => { Library.Add(n); BringForward(); })); } catch (Exception ex) { Log(ex.Message); } } }); }
@@ -583,6 +975,6 @@ namespace DeskPins.App
         public void Log(string message) { try { lock (logLock) File.AppendAllText(Path.Combine(Path.GetDirectoryName(Library.Repository.FilePath), "deskpins.log"), DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine); } catch (IOException) { } }
         private readonly object logLock = new object();
         public void Exit() { if (storageFailed) { Dispose(); Application.Current.Shutdown(); return; } if (Exiting) return; FlushAll(); Library.SaveCatalog(); Exiting = true; Dispose(); Application.Current.Shutdown(); }
-        public void Dispose() { if (disposed) return; disposed = true; Exiting = true; if (timer != null) timer.Dispose(); attachmentDebounce.Stop(); if (winHook != IntPtr.Zero) Native.UnhookWinEvent(winHook); Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerChanged; if (listener != null) listener.Stop(); StopSound(); Api.Dispose(); if (manager != null) manager.Close(); if (settingsWindow != null) { settingsWindow.Close(); settingsWindow = null; } foreach (var w in Windows.Values.ToArray()) w.CloseInternal(!storageFailed); Windows.Clear(); foreach (var w in hiddenWindows.Values.ToArray()) w.CloseInternal(!storageFailed); hiddenWindows.Clear(); if (stackDock != null) { stackDock.Close(); stackDock = null; } Native.UnregisterHotKey(source.Handle, 1); Native.UnregisterHotKey(source.Handle, 2); Native.UnregisterHotKey(source.Handle, 3); source.Dispose(); if (tray != null) { tray.Visible = false; tray.Dispose(); } Library.Dispose(); }
+        public void Dispose() { if (disposed) return; disposed = true; Exiting = true; if (timer != null) timer.Dispose(); attachmentDebounce.Stop(); if (winHook != IntPtr.Zero) Native.UnhookWinEvent(winHook); if (foregroundHook != IntPtr.Zero) Native.UnhookWinEvent(foregroundHook); Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerChanged; if (listener != null) listener.Stop(); StopSound(); Api.Dispose(); if (manager != null) manager.Close(); if (settingsWindow != null) { settingsWindow.Close(); settingsWindow = null; } foreach (var w in Windows.Values.ToArray()) w.CloseInternal(!storageFailed); Windows.Clear(); foreach (var w in hiddenWindows.Values.ToArray()) w.CloseInternal(!storageFailed); hiddenWindows.Clear(); if (stackDock != null) { stackDock.Close(); stackDock = null; } Native.UnregisterHotKey(source.Handle, 1); Native.UnregisterHotKey(source.Handle, 2); Native.UnregisterHotKey(source.Handle, 3); source.Dispose(); if (tray != null) { tray.Visible = false; tray.Dispose(); } Library.Dispose(); }
     }
 }

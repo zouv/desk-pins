@@ -21,6 +21,8 @@ namespace DeskPins.App
         public delegate bool EnumProc(IntPtr hwnd, IntPtr arg);
         public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
         [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
         public static List<WindowInfo> Windows(bool includeAll = false)
         {
             var result = new List<WindowInfo>();
@@ -31,8 +33,28 @@ namespace DeskPins.App
         {
             IntPtr h = new WindowInteropHelper(window).Handle; if (h == IntPtr.Zero) return;
             long style = GetWindowLongPtr(h, -20).ToInt64();
-            if (ghost) style |= 0x20L; else style &= ~0x20L;
-            SetWindowLongPtr(h, -20, new IntPtr(style));
+            long next = ghost ? (style | 0x20L) : (style & ~0x20L);
+            if (next == style) return;
+            SetWindowLongPtr(h, -20, new IntPtr(next));
+            // 运行时切换 WS_EX_TRANSPARENT 后刷新窗口框架，确保鼠标命中测试立即采用新样式，避免点击被旧状态吞掉。
+            SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
+        }
+        // 便签点击穿透按区域切换：光标在标题栏时保留窗口交互，位于正文或窗口外时透传到下层窗口。
+        public static bool IsCursorOverTitleBar(Window window, double topDip)
+        {
+            POINT cursor;
+            if (!GetCursorPos(out cursor)) return false;
+            return IsTitleBarPoint(window, cursor.X, cursor.Y, topDip);
+        }
+        public static bool IsTitleBarPoint(Window window, int screenX, int screenY, double topDip)
+        {
+            IntPtr h = new WindowInteropHelper(window).Handle; if (h == IntPtr.Zero) return false;
+            RECT rect;
+            if (!GetWindowRect(h, out rect)) return false;
+            double scale = 1d;
+            var source = PresentationSource.FromVisual(window);
+            if (source != null && source.CompositionTarget != null) scale = source.CompositionTarget.TransformToDevice.M11;
+            return screenX >= rect.Left && screenX < rect.Right && screenY >= rect.Top && screenY < rect.Top + Math.Round(topDip * scale);
         }
         public static void ToolWindow(Window window) { var h = new WindowInteropHelper(window).Handle; long s = GetWindowLongPtr(h, -20).ToInt64(); SetWindowLongPtr(h, -20, new IntPtr((s | 0x80L) & ~0x40000L)); }
         public static void RaiseNoActivate(Window window)
@@ -70,6 +92,36 @@ namespace DeskPins.App
             if ((modifiers & ModifierKeys.Windows) != 0) native |= 8;
             return RegisterHotKey(h, id, native, (uint)KeyInterop.VirtualKeyFromKey(key));
         }
+        public static IntPtr ForegroundWindowHandle { get { return GetForegroundWindow(); } }
+        public static bool TryGetCursorPoint(out int x, out int y)
+        {
+            POINT point;
+            bool ok = GetCursorPos(out point);
+            x = point.X; y = point.Y;
+            return ok;
+        }
+        public static bool TryGetCursorInWindow(Window window, out double x, out double y)
+        {
+            x = 0; y = 0;
+            if (window == null) return false;
+            IntPtr h = new WindowInteropHelper(window).Handle; if (h == IntPtr.Zero) return false;
+            RECT rect; POINT point;
+            if (!GetWindowRect(h, out rect) || !GetCursorPos(out point)) return false;
+            double scale = 1d;
+            var source = PresentationSource.FromVisual(window);
+            if (source != null && source.CompositionTarget != null) scale = source.CompositionTarget.TransformToDevice.M11;
+            if (scale <= 0) scale = 1d;
+            double width = (rect.Right - rect.Left) / scale, height = (rect.Bottom - rect.Top) / scale;
+            x = (point.X - rect.Left) / scale; y = (point.Y - rect.Top) / scale;
+            return x >= 0 && y >= 0 && x < width && y < height;
+        }
+        public static bool IsOwnProcessWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            uint pid;
+            GetWindowProcessId(hwnd, out pid);
+            return pid != 0 && pid == GetCurrentProcessId();
+        }
         public static Rect Clamp(Rect bounds)
         {
             var point = new System.Drawing.Point((int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2)); var screen = System.Windows.Forms.Screen.FromPoint(point).WorkingArea;
@@ -85,8 +137,10 @@ namespace DeskPins.App
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr processId);
+        [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")] private static extern uint GetWindowProcessId(IntPtr h, out uint processId);
         [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint attach, uint attachTo, bool value);
         [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr h);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
         [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string name);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr h, int index);

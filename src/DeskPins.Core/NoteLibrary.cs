@@ -52,7 +52,7 @@ namespace DeskPins.Core
         }
         public Note Create(NoteKind kind = NoteKind.Text) { var n = new Note { Kind = kind, Body = new byte[0], PlainText = "", Number = AllocateNumber() }; Catalog.Settings.Styles[0].Apply(n); n.FontName = Catalog.Settings.DefaultFontName; n.FontSize = Catalog.Settings.DefaultFontSize; n.WakeTopmost = Catalog.Settings.WakeTopmostMode == "off" ? false : Catalog.Settings.WakeTopmostMode == "on" ? true : n.Topmost; n.WakeAlarm = Catalog.Settings.WakeAlarm; n.WakeSound = Catalog.Settings.WakeSoundEnabled; n.Left += Notes.Count % 8 * 22; n.Top += Notes.Count % 8 * 22; Notes.Add(n.Id, n); Save(n); PersistNumbers(null, true); return n; }
         public void Add(Note n) { if (Notes.ContainsKey(n.Id)) n.Id = Guid.NewGuid().ToString("N"); n.Number = AllocateNumber(); Notes.Add(n.Id, n); Save(n); PersistNumbers(null, true); }
-        public Note Copy(Note n) { Load(n); var c = n.Clone(); c.Number = AllocateNumber(); c.Left += 20; c.Top += 20; c.State = NoteState.Desktop; c.StackId = ""; c.Attachment = null; c.Repeat = null; c.WakeUtc = null; c.AlarmUtc = null; c.Encrypted = false; Notes.Add(c.Id, c); Save(c); PersistNumbers(null, true); return c; }
+        public Note Copy(Note n) { Load(n); var c = n.Clone(); c.Number = AllocateNumber(); c.Left += 20; c.Top += 20; c.State = NoteState.Desktop; c.StackId = ""; c.TabGroupId = ""; c.TabOrder = 0; c.Attachment = null; c.Repeat = null; c.WakeUtc = null; c.AlarmUtc = null; c.Encrypted = false; Notes.Add(c.Id, c); Save(c); PersistNumbers(null, true); return c; }
         public void Load(Note n)
         {
             Repository.LoadContent(n);
@@ -115,7 +115,7 @@ namespace DeskPins.Core
             try
             {
                 Load(n); n.State = state; n.StateUtc = DateTime.UtcNow; n.FolderId = folder;
-                if (state != NoteState.Desktop) { n.StackId = ""; n.Attachment = null; }
+                if (state != NoteState.Desktop) { n.StackId = ""; n.Attachment = null; n.TabGroupId = ""; n.TabOrder = 0; }
                 if (state == NoteState.Closed) { n.AlarmUtc = null; n.WakeUtc = null; n.Repeat = null; }
                 if (state == NoteState.Desktop) { n.Repeat = null; n.WakeUtc = null; }
                 Save(n);
@@ -127,7 +127,7 @@ namespace DeskPins.Core
         {
             Prepare(n); Load(n);
             n.State = repeat == null ? NoteState.Sleeping : NoteState.Recurring; n.StateUtc = DateTime.UtcNow;
-            n.StackId = ""; n.Attachment = null; n.WakeUtc = wakeUtc; n.Repeat = repeat; if (repeat != null) n.AlarmUtc = null; Save(n);
+            n.StackId = ""; n.Attachment = null; n.TabGroupId = ""; n.TabOrder = 0; n.WakeUtc = wakeUtc; n.Repeat = repeat; if (repeat != null) n.AlarmUtc = null; Save(n);
         }
         public void Tick(DateTime nowUtc)
         {

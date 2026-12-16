@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -21,16 +22,29 @@ namespace DeskPins.App
         public TextEditor TextEditor { get; private set; }
         public ImageEditor ImageEditor { get; private set; }
         public bool Alarming { get { return alarming; } }
-        private readonly Border frame, title;
+        public const double TitleBarHeight = 22;
+        private const string NoteTabDragFormat = "DeskPins.NoteTab";
+        private readonly Border frame, title, tabBar, titleDropIndicator;
+        private readonly Border soloBadge;
         private readonly TextBlock caption, indicator;
         private readonly Button closeButton;
-        private readonly Grid content;
-        private readonly StackPanel skinButtons;
+        private readonly Grid content, titleStrip;
+        private readonly StackPanel skinButtons, tabStrip;
+        private string tabSignature = "";
+        private readonly List<TabState> tabStates = new List<TabState>();
+        private sealed class TabState { public Note Note; public Border Tab; public TextBlock Label; public bool Active, Hovered; }
+        private bool draggingTitle;
+        private int dragCursorX, dragCursorY;
+        private double dragStartLeft, dragStartTop;
+        private int contentVersion;
+        private bool contentLoaded;
         private string activeSkin = "";
         private readonly DispatcherTimer saveTimer, fontSizeTipTimer;
         private readonly Border fontSizeTip;
         private readonly TextBlock fontSizeTipText;
         private DispatcherTimer alarmTimer;
+        private DispatcherTimer ghostTimer;
+        private bool? ghostTransparent;
         private bool internalChange, closing, movingGroup, alarming, dirty, resizing, directionChord, indicatorHover;
         private double oldLeft, oldTop;
         private string lastFind = "";
@@ -40,14 +54,22 @@ namespace DeskPins.App
             Host = host; Note = note; Title = "DeskPins · " + note.DisplayTitle; ShowInTaskbar = false; WindowStyle = WindowStyle.None; AllowsTransparency = true; ResizeMode = ResizeMode.NoResize; MinWidth = 100; MinHeight = 24;
             Resources[typeof(ScrollBar)] = UiTheme.ThinScrollBarStyle(); Loaded += (s, e) => UiTheme.ApplyThinScrollBars(this);
             UseLayoutRounding = true; SnapsToDevicePixels = true; Background = Ui.Brush(note.Color);
-            var root = new Grid(); root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(22) }); root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var root = new Grid(); root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(TitleBarHeight) }); root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             frame = new Border { BorderThickness = new Thickness(1), BorderBrush = Brushes.DimGray, Child = root }; Content = frame;
-            var strip = new Grid(); strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) }); strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); strip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            titleStrip = new Grid(); titleStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) }); titleStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); titleStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); titleStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); titleStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             indicator = new TextBlock { Cursor = Cursors.Hand };
             indicator.MouseEnter += (s, e) => { indicatorHover = true; UpdatePinIndicator(); };
             indicator.MouseLeave += (s, e) => { indicatorHover = false; UpdatePinIndicator(); };
             indicator.MouseLeftButtonDown += (s, e) => { e.Handled = true; if (e.ClickCount > 1) return; Toggle("top"); };
-            strip.Children.Add(indicator); caption = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brushes.White }; Grid.SetColumn(caption, 1); strip.Children.Add(caption);
+            titleStrip.Children.Add(indicator); caption = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 120, Margin = new Thickness(4, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brushes.White }; Grid.SetColumn(caption, 1); titleStrip.Children.Add(caption);
+            soloBadge = new Border
+            {
+                Child = new TextBlock { Text = "SOLO", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
+                Background = Ui.Brush(UiTheme.SoloColor), CornerRadius = new CornerRadius(3), Padding = new Thickness(6, 1, 6, 1),
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 6, 0),
+                ToolTip = Ui.Text("Solo 模式：仅显示此便签"), Visibility = Visibility.Collapsed, IsHitTestVisible = false
+            };
+            Grid.SetColumn(soloBadge, 2); titleStrip.Children.Add(soloBadge);
             var close = new Button { Content = "×", FontSize = 15, Padding = new Thickness(0), Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0), ToolTip = Ui.Text("关闭便签（可恢复）") }; closeButton = close;
             var closeTemplate = new ControlTemplate(typeof(Button));
             var closeOuter = new FrameworkElementFactory(typeof(Border));
@@ -65,11 +87,22 @@ namespace DeskPins.App
             var closeHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
             closeHover.Setters.Add(new Setter(UIElement.OpacityProperty, .75));
             closeTemplate.Triggers.Add(closeHover);
-            closeButton.Template = closeTemplate; skinButtons = new StackPanel { Orientation = Orientation.Horizontal }; Grid.SetColumn(skinButtons, 2); strip.Children.Add(skinButtons); Grid.SetColumn(close, 3); strip.Children.Add(close); close.Click += (s, e) => { Flush(); Host.CloseNotes(Note); };
-            title = new Border { Child = strip }; root.Children.Add(title);
+            closeButton.Template = closeTemplate; skinButtons = new StackPanel { Orientation = Orientation.Horizontal }; Grid.SetColumn(skinButtons, 3); titleStrip.Children.Add(skinButtons); Grid.SetColumn(close, 4); titleStrip.Children.Add(close); close.Click += (s, e) => { Flush(); Host.CloseNotes(Note); };
+            title = new Border { Child = titleStrip }; root.Children.Add(title);
             title.MouseLeftButtonDown += DragTitle;
-            title.MouseMove += (s, e) => { if (!indicatorHover && e.LeftButton == MouseButtonState.Pressed && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { Flush(); var copy = Host.Library.Copy(Note); Host.Focus(copy); try { Host.Windows[copy.Id].DragMove(); } catch (InvalidOperationException) { } } }; title.MouseRightButtonUp += (s, e) => { if (alarming) { StopAlarm(true); e.Handled = true; return; } var menu = Menu(); menu.PlacementTarget = title; menu.IsOpen = true; e.Handled = true; };
+            title.MouseMove += (s, e) => { if (!draggingTitle && !indicatorHover && e.LeftButton == MouseButtonState.Pressed && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { Flush(); var copy = Host.Library.Copy(Note); Host.Focus(copy); try { Host.Windows[copy.Id].DragMove(); } catch (InvalidOperationException) { } } }; title.MouseMove += TitleMouseMove; title.MouseLeftButtonUp += FinishTitleDrag; title.LostMouseCapture += (s, e) => { if (draggingTitle) { draggingTitle = false; Host.HideTitleDragIndicators(); } };
+            title.MouseRightButtonUp += (s, e) => { if (alarming) { StopAlarm(true); e.Handled = true; return; } var menu = Menu(); menu.PlacementTarget = title; menu.IsOpen = true; e.Handled = true; };
             content = new Grid(); Grid.SetRow(content, 1); root.Children.Add(content);
+            tabStrip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
+            var tabScroll = new ScrollViewer { Content = tabStrip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, CanContentScroll = false };
+            tabScroll.PreviewMouseWheel += (s, e) => { if (tabScroll.ScrollableWidth <= 0) return; tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
+            tabBar = new Border { Height = 20, Background = Brushes.Transparent, Child = tabScroll, Visibility = Visibility.Collapsed, AllowDrop = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
+            tabBar.DragOver += (s, e) => { if (e.Data.GetDataPresent(NoteTabDragFormat)) { e.Effects = DragDropEffects.Move; e.Handled = true; ShowDropIndicator(DropBoundary(tabStates.Count)); } };
+            tabBar.DragLeave += (s, e) => { if (e.Data.GetDataPresent(NoteTabDragFormat)) HideDropIndicator(); };
+            tabBar.Drop += (s, e) => { HideDropIndicator(); var noteId = e.Data.GetData(NoteTabDragFormat) as string; if (string.IsNullOrEmpty(noteId)) return; e.Effects = DragDropEffects.Move; e.Handled = true; Host.MoveTabToGroupEnd(noteId, Note.Id); };
+            Grid.SetColumn(tabBar, 1); titleStrip.Children.Add(tabBar);
+            titleDropIndicator = new Border { Width = 2, Height = 16, Background = SystemParameters.HighContrast ? SystemColors.HighlightBrush : UiTheme.Accent, CornerRadius = new CornerRadius(1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, IsHitTestVisible = false, Margin = new Thickness(0, 0, 0, 0) };
+            Grid.SetColumnSpan(titleDropIndicator, 5); Panel.SetZIndex(titleDropIndicator, 30); titleStrip.Children.Add(titleDropIndicator);
             fontSizeTipText = new TextBlock { Foreground = Brushes.White, FontSize = 11, Tag = "FontSizeTipText" };
             fontSizeTip = new Border { Child = fontSizeTipText, Background = Ui.Brush("#E6474747"), CornerRadius = new CornerRadius(3), Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(0, 6, 6, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, IsHitTestVisible = false, Tag = "FontSizeTip" };
             Grid.SetRow(fontSizeTip, 1); Panel.SetZIndex(fontSizeTip, 10); root.Children.Add(fontSizeTip);
@@ -78,17 +111,20 @@ namespace DeskPins.App
             CreateEditor();
             SourceInitialized += (s, e) =>
             {
-                Native.ToolWindow(this); Native.SetGhost(this, Note.Ghost);
+                Native.ToolWindow(this);
                 var src = PresentationSource.FromVisual(this) as HwndSource;
                 if (src != null) src.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) => { if (msg == 0x0011 || (msg == 0x0016 && w.ToInt64() != 0)) Host.BeginSessionEnding(); else if (msg == 0x0016) Host.CancelSessionEnding(); return IntPtr.Zero; });
+                ApplyGhostState();
             };
             Activated += (s, e) => { ApplyAppearance(); Host.NoteActivated(this); Host.BringStacksForward(); }; Deactivated += (s, e) => { Flush(); ApplyAppearance(); };
             LocationChanged += Location; SizeChanged += (s, e) => { if (internalChange || Note.Rolled) return; Note.Width = Width; Note.Height = Height; Note.ExpandedHeight = Height; QueueSave(); };
             PreviewKeyDown += HandleKeyDown; PreviewKeyUp += HandleKeyUp;
             PreviewMouseLeftButtonDown += (s, e) => { if (alarming) StopAlarm(false); };
             PreviewMouseWheel += (s, e) => { if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return; Zoom(e.Delta); e.Handled = true; };
-            Closing += ClosingWindow; Closed += (s, e) => { saveTimer.Stop(); fontSizeTipTimer.Stop(); if (alarmTimer != null) alarmTimer.Stop(); };
-            AllowDrop = true; Drop += DropFiles; ApplyModel();
+            MouseLeave += (s, e) => { if (Note.Ghost) UpdateGhostHitTest(); };
+            PreviewMouseMove += (s, e) => { if (Note.Ghost) UpdateGhostHitTest(); };
+            Closing += ClosingWindow; Closed += (s, e) => { saveTimer.Stop(); fontSizeTipTimer.Stop(); if (alarmTimer != null) alarmTimer.Stop(); if (ghostTimer != null) ghostTimer.Stop(); };
+            AllowDrop = true; DragOver += (s, e) => { if (e.Data.GetDataPresent(NoteTabDragFormat)) { e.Effects = DragDropEffects.Move; e.Handled = true; ShowDropIndicatorFromWindowX(e.GetPosition(this).X); } }; DragLeave += (s, e) => { if (e.Data.GetDataPresent(NoteTabDragFormat)) HideDropIndicator(); }; Drop += DropFiles; ApplyModel();
             WindowResize.Attach(this, 100, 40, () => !Note.Rolled,
                 () => { resizing = true; if (alarming) StopAlarm(false); Flush(); },
                 () => { resizing = false; oldLeft = Left; oldTop = Top; Note.Left = Left; Note.Top = Top; Note.Width = Width; if (!Note.Rolled) Note.Height = Note.ExpandedHeight = Height; QueueSave(); Flush(); },
@@ -101,19 +137,53 @@ namespace DeskPins.App
             var origin = indicator.TranslatePoint(new Point(0, 0), this);
             return point.X >= origin.X && point.X <= origin.X + indicator.ActualWidth && point.Y >= origin.Y && point.Y <= origin.Y + indicator.ActualHeight;
         }
+        private void ApplyTextEditorSettings()
+        {
+            var settings = Host.Library.Catalog.Settings;
+            TextEditor.LinksClickable = settings.LinksClickable; TextEditor.CustomLinkSchemes = settings.CustomLinkSchemes; TextEditor.CheckboxTrailingSpace = settings.CheckboxTrailingSpace; TextEditor.MarkdownAutoFormat = settings.MarkdownAutoFormat;
+            TextEditor.Background = Ui.Brush(Note.Color); TextEditor.VerticalScrollBarVisibility = Note.Scrollbar ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+        }
+        private void LoadTextContent()
+        {
+            if (closing || TextEditor == null || !Host.Library.Notes.ContainsKey(Note.Id)) return;
+            bool previous = internalChange; internalChange = true;
+            try
+            {
+                Host.Library.Load(Note);
+                TextEditor.Read(Note);
+                TextEditor.IsReadOnly = Note.Locked;
+                ApplyTextEditorSettings();
+                contentLoaded = true;
+            }
+            finally { internalChange = previous; }
+            if (IsLoaded) Dispatcher.BeginInvoke(new Action(AutoSize), DispatcherPriority.Background);
+        }
         private void CreateEditor()
         {
-            internalChange = true; content.Children.Clear(); Host.Library.Load(Note);
+            internalChange = true; content.Children.Clear();
+            int version = ++contentVersion; contentLoaded = false;
             if (Note.Kind == NoteKind.Text)
             {
-                TextEditor = new TextEditor(); ImageEditor = null; TextEditor.Read(Note); TextEditor.LinksClickable = Host.Library.Catalog.Settings.LinksClickable; TextEditor.CheckboxTrailingSpace = Host.Library.Catalog.Settings.CheckboxTrailingSpace; TextEditor.MarkdownAutoFormat = Host.Library.Catalog.Settings.MarkdownAutoFormat; TextEditor.TextChanged += (s, e) => { if (!internalChange) { QueueSave(); Dispatcher.BeginInvoke(new Action(AutoSize), DispatcherPriority.Background); } };
+                TextEditor = new TextEditor(); ImageEditor = null;
+                ApplyTextEditorSettings();
+                TextEditor.TextChanged += (s, e) => { if (!internalChange) { QueueSave(); Dispatcher.BeginInvoke(new Action(AutoSize), DispatcherPriority.Background); } };
+                TextEditor.LinkEdited += (s, e) => { if (!internalChange) { QueueSave(); Dispatcher.BeginInvoke(new Action(AutoSize), DispatcherPriority.Background); } };
                 TextEditor.PreviewMouseRightButtonDown += (s, e) => { if (TextEditor.Selection.IsEmpty) return; var position = TextEditor.GetPositionFromPoint(e.GetPosition(TextEditor), true); if (position != null && TextEditor.Selection.Start.CompareTo(position) <= 0 && TextEditor.Selection.End.CompareTo(position) >= 0) e.Handled = true; };
                 TextEditor.PreviewMouseRightButtonUp += (s, e) => { if (alarming) { StopAlarm(true); e.Handled = true; return; } var menu = TextMenu(); menu.PlacementTarget = TextEditor; menu.IsOpen = true; e.Handled = true; }; TextEditor.PreviewMouseLeftButtonDown += (s, e) => { Host.Select(null, false); };
                 content.Children.Add(TextEditor);
+                if (Host.IsTestMode) LoadTextContent();
+                else Dispatcher.BeginInvoke(new Action(() => { if (version != contentVersion) return; try { LoadTextContent(); } catch (Exception ex) { Host.Log(ex.Message); } }), DispatcherPriority.Background);
             }
             else
             {
-                TextEditor = null; ImageEditor = new ImageEditor { Locked = Note.Locked, BackgroundColor = ((SolidColorBrush)Ui.Brush(Note.Color)).Color, MaxUndo = Host.Library.Catalog.Settings.ImageUndoLevels, SaveFormat = Host.Library.Catalog.Settings.ImageSaveType }; ImageEditor.Read(Note.Body); ImageEditor.Changed += () => QueueSave(); ImageEditor.PreviewMouseRightButtonUp += (s, e) => { var menu = ImageMenu(); menu.PlacementTarget = ImageEditor; menu.IsOpen = true; e.Handled = true; }; var scroll = new ScrollViewer { Content = ImageEditor, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; content.Children.Add(scroll);
+                TextEditor = null; ImageEditor = new ImageEditor { Locked = Note.Locked, BackgroundColor = ((SolidColorBrush)Ui.Brush(Note.Color)).Color, MaxUndo = Host.Library.Catalog.Settings.ImageUndoLevels, SaveFormat = Host.Library.Catalog.Settings.ImageSaveType }; ImageEditor.Changed += () => QueueSave(); ImageEditor.PreviewMouseRightButtonUp += (s, e) => { var menu = ImageMenu(); menu.PlacementTarget = ImageEditor; menu.IsOpen = true; e.Handled = true; }; var scroll = new ScrollViewer { Content = ImageEditor, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; content.Children.Add(scroll);
+                if (Host.IsTestMode) { Host.Library.Load(Note); ImageEditor.Read(Note.Body); contentLoaded = true; }
+                else Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (version != contentVersion || closing || ImageEditor == null || !Host.Library.Notes.ContainsKey(Note.Id)) return;
+                    try { Host.Library.Load(Note); ImageEditor.Read(Note.Body); contentLoaded = true; }
+                    catch (Exception ex) { Host.Log(ex.Message); }
+                }), DispatcherPriority.Background);
             }
             internalChange = false;
             UiTheme.QueueThinScrollBars(this);
@@ -150,20 +220,59 @@ namespace DeskPins.App
         {
             Title = "DeskPins · " + Note.DisplayTitle; Topmost = Note.Topmost;
             Background = content.Background = Ui.Brush(Note.Color); title.Background = IsActive ? Ui.Brush(UiTheme.TitleActiveColor) : Ui.Brush(UiTheme.TitleInactiveColor);
+            bool soloActive = Host.SoloId == Note.Id;
+            soloBadge.Visibility = soloActive ? Visibility.Visible : Visibility.Collapsed;
+            soloBadge.Background = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Ui.Brush(UiTheme.SoloColor);
+            ((TextBlock)soloBadge.Child).Foreground = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : Brushes.White;
             var stack = Note.StackId == "" ? null : Host.Library.Catalog.Stacks.FirstOrDefault(s => s.Id == Note.StackId);
             caption.Foreground = closeButton.Foreground = Brushes.White;
             closeButton.Background = stack != null ? Ui.Brush(stack.Color) : Brushes.Transparent;
             if (stack != null) closeButton.Foreground = Ui.TextOn(stack.Color);
             frame.Effect = Ui.NoteShadow(Host.Library.Catalog.Settings.ShowShadow);
-            caption.Text = (Note.Attachment != null ? "📎 " : "") + (Note.AlarmUtc.HasValue ? "◷ " : "") + Note.DisplayTitle; caption.ToolTip = Ui.Text("创建：") + Note.CreatedUtc.ToLocalTime() + "\n" + Ui.Text("修改：") + Note.ModifiedUtc.ToLocalTime() + (Note.AlarmUtc.HasValue ? "\n" + Ui.Text("闹钟：") + Note.AlarmUtc.Value.ToLocalTime() : "");
+            caption.Text = (Note.Attachment != null ? "📎 " : "") + (Note.AlarmUtc.HasValue ? "◷ " : "") + Note.DisplayTitle; caption.ToolTip = Note.DisplayTitle + "\n" + Ui.Text("创建：") + Note.CreatedUtc.ToLocalTime() + "\n" + Ui.Text("修改：") + Note.ModifiedUtc.ToLocalTime() + (Note.AlarmUtc.HasValue ? "\n" + Ui.Text("闹钟：") + Note.AlarmUtc.Value.ToLocalTime() : "");
             closeButton.ToolTip = Ui.Text("关闭便签（可恢复）");
-            if (TextEditor != null) { TextEditor.IsReadOnly = Note.Locked; TextEditor.Background = Ui.Brush(Note.Color); TextEditor.VerticalScrollBarVisibility = Note.Scrollbar ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden; TextEditor.LinksClickable = Host.Library.Catalog.Settings.LinksClickable; TextEditor.CheckboxTrailingSpace = Host.Library.Catalog.Settings.CheckboxTrailingSpace; TextEditor.MarkdownAutoFormat = Host.Library.Catalog.Settings.MarkdownAutoFormat; }
+            if (TextEditor != null) { TextEditor.IsReadOnly = Note.Locked; TextEditor.Background = Ui.Brush(Note.Color); TextEditor.VerticalScrollBarVisibility = Note.Scrollbar ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden; TextEditor.LinksClickable = Host.Library.Catalog.Settings.LinksClickable; TextEditor.CustomLinkSchemes = Host.Library.Catalog.Settings.CustomLinkSchemes; TextEditor.CheckboxTrailingSpace = Host.Library.Catalog.Settings.CheckboxTrailingSpace; TextEditor.MarkdownAutoFormat = Host.Library.Catalog.Settings.MarkdownAutoFormat; }
             if (ImageEditor != null) { ImageEditor.Locked = Note.Locked; ImageEditor.BackgroundColor = ((SolidColorBrush)Ui.Brush(Note.Color)).Color; ImageEditor.MaxUndo = Host.Library.Catalog.Settings.ImageUndoLevels; ImageEditor.SaveFormat = Host.Library.Catalog.Settings.ImageSaveType; }
             ApplyOpacity();
-            content.Opacity = Note.Secret && !IsActive ? 0 : 1; frame.BorderBrush = Host.Selected.Contains(Note.Id) ? Brushes.DodgerBlue : Brushes.DimGray; Native.SetGhost(this, Note.Ghost);
+            content.Opacity = Note.Secret && !IsActive ? 0 : 1; frame.BorderBrush = Host.Selected.Contains(Note.Id) ? Brushes.DodgerBlue : Brushes.DimGray; frame.BorderThickness = new Thickness(1);
             var path = string.IsNullOrWhiteSpace(Note.SkinPath) ? Host.Library.Catalog.Settings.SkinPath : Note.SkinPath; var skin = Host.GetSkin(path); if (activeSkin != path) { activeSkin = path; skinButtons.Children.Clear(); if (skin?.Buttons != null) foreach (var item in skin.Buttons) { var action = item.Action; var button = new Button { Content = item.Text, FontSize = 10, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Brushes.White, Padding = new Thickness(4, 0, 4, 0), ToolTip = action }; button.Click += (s, e) => Run(action); skinButtons.Children.Add(button); } }
             if (skin != null) { title.Background = Ui.Brush(skin.TitleColor); caption.Foreground = Ui.Brush(skin.TitleTextColor); frame.BorderBrush = Ui.Brush(skin.BorderColor); }
+            if (soloActive) { frame.BorderThickness = new Thickness(2); frame.BorderBrush = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Ui.Brush(UiTheme.SoloColor); }
+            ApplyGhostState();
+            UpdateTabBar();
             UpdatePinIndicator();
+        }
+        private void ApplyGhostState()
+        {
+            if (!Note.Ghost)
+            {
+                if (ghostTimer != null) ghostTimer.Stop();
+                ghostTransparent = false;
+                Native.SetGhost(this, false);
+                return;
+            }
+            if (ghostTimer == null)
+            {
+                ghostTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+                ghostTimer.Tick += (s, e) => UpdateGhostHitTest();
+            }
+            if (!ghostTimer.IsEnabled) ghostTimer.Start();
+            UpdateGhostHitTest();
+        }
+        private void UpdateGhostHitTest() { SetGhostStyle(Native.IsCursorOverTitleBar(this, TitleBarHeight)); }
+        private void SetGhostStyle(bool overTitleBar)
+        {
+            if (new WindowInteropHelper(this).Handle == IntPtr.Zero) return;
+            if (!Note.Ghost)
+            {
+                ghostTransparent = false;
+                Native.SetGhost(this, false);
+                return;
+            }
+            bool transparent = !overTitleBar;
+            if (ghostTransparent == transparent) return;
+            ghostTransparent = transparent;
+            Native.SetGhost(this, transparent);
         }
         private void UpdatePinIndicator()
         {
@@ -178,6 +287,12 @@ namespace DeskPins.App
         public void Flush()
         {
             saveTimer.Stop(); if (internalChange || closing || !dirty || !Host.Library.Notes.ContainsKey(Note.Id)) return;
+            if (!contentLoaded)
+            {
+                // 懒加载尚未完成时编辑器仍为空，绝不能把空 RTF/图片写回；这里只保存窗口几何（Note.Body 为 null 时仓库只更新 metadata）。
+                if (!alarming) { Note.Left = Left; Note.Top = Top; Note.Width = Width; if (!Note.Rolled) Note.Height = Note.ExpandedHeight = Height; }
+                Host.Library.Save(Note); dirty = false; return;
+            }
             if (TextEditor != null) TextEditor.Write(Note); else if (ImageEditor != null) Note.Body = ImageEditor.Bytes();
             if (!alarming) Note.Left = Left; Note.Top = Top; Note.Width = Width; if (!Note.Rolled) Note.Height = Note.ExpandedHeight = Height;
             Host.Library.Save(Note); dirty = false;
@@ -231,9 +346,34 @@ namespace DeskPins.App
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
             if (ctrl) { if (Host.Selected.Contains(Note.Id)) Host.Selected.Remove(Note.Id); else Host.Selected.Add(Note.Id); foreach (var w in Host.Windows.Values) w.RefreshAppearance(); Host.BringStacksForward(); return; }
             if (Host.Library.Catalog.Settings.LockPreventsMove && Note.Locked) return;
-            Host.Select(Note, shift); double beforeLeft = Left, beforeTop = Top; try { DragMove(); } catch (InvalidOperationException) { }
-            if (Math.Abs(Left - beforeLeft) > .1 || Math.Abs(Top - beforeTop) > .1) Host.SnapAfterDrag(this, (Keyboard.Modifiers & ModifierKeys.Alt) != 0);
+            Host.Select(Note, shift);
+            dragStartLeft = Left; dragStartTop = Top;
+            if (!Native.TryGetCursorPoint(out dragCursorX, out dragCursorY)) return;
+            draggingTitle = true; title.CaptureMouse(); e.Handled = true;
+        }
+        private void TitleMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!draggingTitle || e.LeftButton != MouseButtonState.Pressed) return;
+            int cx, cy;
+            if (!Native.TryGetCursorPoint(out cx, out cy)) return;
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1, sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1;
+            double left = dragStartLeft + (cx - dragCursorX) / sx, top = dragStartTop + (cy - dragCursorY) / sy;
+            if (Math.Abs(left - Left) > .01) Left = left;
+            if (Math.Abs(top - Top) > .01) Top = top;
+            Host.UpdateTitleDragIndicator(this, cx, cy);
+            e.Handled = true;
+        }
+        private void FinishTitleDrag(object sender, MouseButtonEventArgs e)
+        {
+            if (!draggingTitle) return;
+            draggingTitle = false;
+            if (title.IsMouseCaptured) title.ReleaseMouseCapture();
+            Host.HideTitleDragIndicators();
+            if (Host.TryMergeDraggedWindow(this)) { e.Handled = true; return; }
+            if (Math.Abs(Left - dragStartLeft) > .1 || Math.Abs(Top - dragStartTop) > .1) Host.SnapAfterDrag(this, (Keyboard.Modifiers & ModifierKeys.Alt) != 0);
             Flush(); Host.SaveSelected();
+            e.Handled = true;
         }
         private void Location(object sender, EventArgs e)
         {
@@ -250,7 +390,163 @@ namespace DeskPins.App
         private void ClosingWindow(object sender, CancelEventArgs e) { if (closing || Host.Exiting || Host.SessionEnding) { Flush(); return; } try { Host.Log("便签窗口收到关闭请求：number=" + Note.Number); } catch { } e.Cancel = true; Flush(); Host.CloseNotes(Note); }
         private void DropFiles(object sender, DragEventArgs e)
         {
+            if (e.Data.GetDataPresent(NoteTabDragFormat))
+            {
+                HideDropIndicator();
+                var noteId = e.Data.GetData(NoteTabDragFormat) as string;
+                if (!string.IsNullOrEmpty(noteId) && noteId != Note.Id) Host.MoveTabRelativeTo(noteId, Note.Id, true);
+                e.Effects = DragDropEffects.Move; e.Handled = true; return;
+            }
             if (Note.Locked) return; if (e.Data.GetDataPresent(DataFormats.FileDrop)) { var files = (string[])e.Data.GetData(DataFormats.FileDrop); if (files.Length == 1 && Host.IsImage(files[0]) && (Note.Kind == NoteKind.Image || string.IsNullOrWhiteSpace(TextEditor.PlainText))) { Host.LoadImage(Note, files[0]); ReloadContent(); } else if (TextEditor != null) foreach (var file in files) { TextEditor.InsertText(((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? file : new Uri(file).AbsoluteUri) + "\n"); } e.Handled = true; }
+        }
+        private static Color LightenColor(Color c, double amount)
+        {
+            return Color.FromArgb(c.A, (byte)Math.Min(255, c.R + (255 - c.R) * amount), (byte)Math.Min(255, c.G + (255 - c.G) * amount), (byte)Math.Min(255, c.B + (255 - c.B) * amount));
+        }
+        private static Color DarkenColor(Color c, double amount)
+        {
+            return Color.FromArgb(c.A, (byte)Math.Max(0, c.R * (1 - amount)), (byte)Math.Max(0, c.G * (1 - amount)), (byte)Math.Max(0, c.B * (1 - amount)));
+        }
+        private static string HexColor(Color c) { return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2"); }
+        private void ApplyTabState(TabState state)
+        {
+            var baseBrush = title.Background as SolidColorBrush;
+            Color baseColor = baseBrush != null ? baseBrush.Color : Color.FromRgb(0x4A, 0x4A, 0x4A);
+            bool high = SystemParameters.HighContrast;
+            Brush rest, hover, foreground;
+            if (high)
+            {
+                rest = state.Active ? SystemColors.HighlightBrush : Brushes.Transparent;
+                hover = state.Active ? SystemColors.HighlightBrush : SystemColors.WindowBrush;
+                foreground = state.Active ? SystemColors.HighlightTextBrush : caption.Foreground;
+                state.Tab.BorderThickness = new Thickness(0); state.Tab.BorderBrush = Brushes.Transparent;
+            }
+            else
+            {
+                string selectedHex = HexColor(LightenColor(baseColor, 0.24));
+                string unselectedHex = HexColor(DarkenColor(baseColor, 0.24));
+                rest = state.Active ? Ui.Brush(selectedHex) : Ui.Brush(unselectedHex);
+                hover = Ui.Brush(HexColor(LightenColor(baseColor, state.Active ? 0.32 : 0.08)));
+                foreground = state.Active ? Ui.TextOn(selectedHex) : caption.Foreground;
+                state.Tab.BorderThickness = state.Active ? new Thickness(0) : new Thickness(1);
+                state.Tab.BorderBrush = state.Active ? Brushes.Transparent : Ui.Brush(HexColor(LightenColor(baseColor, 0.18)));
+            }
+            state.Tab.Background = state.Hovered ? hover : rest;
+            state.Label.Foreground = foreground;
+            state.Label.FontWeight = state.Active ? FontWeights.SemiBold : FontWeights.Normal;
+            state.Tab.ToolTip = state.Note.DisplayTitle + (state.Note.Attachment != null ? " · " + Ui.Text("附着窗口") : "") + (state.Active ? " · " + Ui.Text("当前页签") : "");
+        }
+        private double DropBoundary(int slot)
+        {
+            if (tabStates.Count == 0) return 0;
+            if (slot <= 0) return tabStates[0].Tab.TranslatePoint(new Point(0, 0), titleStrip).X;
+            if (slot >= tabStates.Count) { var last = tabStates[tabStates.Count - 1].Tab; return last.TranslatePoint(new Point(last.ActualWidth, 0), titleStrip).X; }
+            return tabStates[slot].Tab.TranslatePoint(new Point(0, 0), titleStrip).X;
+        }
+        private int DropSlot(double stripX)
+        {
+            if (tabBar.Visibility != Visibility.Visible || tabStates.Count == 0) return 1;
+            int slot = 0;
+            foreach (var state in tabStates)
+            {
+                var origin = state.Tab.TranslatePoint(new Point(0, 0), titleStrip);
+                if (stripX >= origin.X + state.Tab.ActualWidth / 2) slot++;
+                else break;
+            }
+            return slot;
+        }
+        public int DropSlotFromWindowX(double windowX) { return DropSlot(windowX - 1); }
+        public void ShowDropIndicatorFromWindowX(double windowX) { ShowDropIndicator(windowX - 1); }
+        private void ShowDropIndicator(double stripX)
+        {
+            double x = tabBar.Visibility == Visibility.Visible && tabStates.Count > 0 ? DropBoundary(DropSlot(stripX)) : stripX;
+            double max = Math.Max(0, titleStrip.ActualWidth - 2);
+            titleDropIndicator.Margin = new Thickness(Math.Max(0, Math.Min(max, x - 1)), 0, 0, 0);
+            titleDropIndicator.Visibility = Visibility.Visible;
+        }
+        public void HideDropIndicator() { titleDropIndicator.Visibility = Visibility.Collapsed; }
+        private void UpdateTabBar()
+        {
+            bool grouped = !string.IsNullOrEmpty(Note.TabGroupId);
+            var members = grouped ? Host.TabGroupMembers(Note.TabGroupId) : new List<Note>();
+            if (!grouped || members.Count < 2)
+            {
+                caption.Visibility = Visibility.Visible;
+                tabBar.Visibility = Visibility.Collapsed;
+                if (tabStates.Count > 0) { tabStrip.Children.Clear(); tabStates.Clear(); }
+                tabSignature = ""; return;
+            }
+            caption.Visibility = Visibility.Collapsed;
+            tabBar.Visibility = Visibility.Visible;
+            string signature = Note.TabGroupId + "|" + string.Join(";", members.Select(m => m.Id + ":" + m.DisplayTitle + ":" + m.Color + ":" + (m.AlarmUtc.HasValue ? "1" : "0") + ":" + (m.Attachment != null ? "1" : "0")));
+            if (signature != tabSignature)
+            {
+                tabSignature = signature;
+                tabStrip.Children.Clear(); tabStates.Clear();
+                foreach (var member in members)
+                {
+                    var target = member;
+                    var label = new TextBlock { Text = target.DisplayTitle, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 7, 0), MaxWidth = 84, TextTrimming = TextTrimming.CharacterEllipsis };
+                    var body = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    body.Children.Add(label);
+                    var state = new TabState { Note = target, Label = label };
+                    var tab = new Border { Height = 18, Margin = new Thickness(2, 0, 2, 0), CornerRadius = new CornerRadius(3), Cursor = Cursors.Hand, Child = body, AllowDrop = true };
+                    state.Tab = tab;
+                    tab.MouseEnter += (s, e) => { state.Hovered = true; ApplyTabState(state); };
+                    tab.MouseLeave += (s, e) => { state.Hovered = false; ApplyTabState(state); };
+                    Point downPoint = new Point(); bool pressed = false, dragging = false;
+                    tab.MouseLeftButtonDown += (s, e) =>
+                    {
+                        if (e.ChangedButton != MouseButton.Left) return;
+                        pressed = true; dragging = false; downPoint = e.GetPosition(this); tab.CaptureMouse(); e.Handled = true;
+                    };
+                    tab.MouseMove += (s, e) =>
+                    {
+                        if (!pressed || e.LeftButton != MouseButtonState.Pressed) return;
+                        var point = e.GetPosition(this);
+                        if (Math.Abs(point.X - downPoint.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(point.Y - downPoint.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                        pressed = false; dragging = true; tab.ReleaseMouseCapture();
+                        var effect = DragDrop.DoDragDrop(tab, new DataObject(NoteTabDragFormat, target.Id), DragDropEffects.Move);
+                        if (effect == DragDropEffects.None && Host.Library.Notes.ContainsKey(target.Id) && Host.Library.Notes[target.Id].TabGroupId == Note.TabGroupId)
+                            Host.DetachGroupTab(target.Id, new Point(Left + 24, Top + 44));
+                    };
+                    tab.MouseLeftButtonUp += (s, e) =>
+                    {
+                        if (!pressed) return;
+                        pressed = false; tab.ReleaseMouseCapture();
+                        if (!dragging) Host.ActivateGroupTab(Note, target.Id);
+                    };
+                    tab.LostMouseCapture += (s, e) => { if (pressed && !dragging) pressed = false; };
+                    tab.DragOver += (s, e) =>
+                    {
+                        if (!e.Data.GetDataPresent(NoteTabDragFormat)) return;
+                        e.Effects = DragDropEffects.Move; e.Handled = true;
+                        bool after = e.GetPosition(tab).X > tab.ActualWidth / 2;
+                        ShowDropIndicator(tab.TranslatePoint(new Point(after ? tab.ActualWidth : 0, 0), titleStrip).X);
+                    };
+                    tab.Drop += (s, e) =>
+                    {
+                        HideDropIndicator();
+                        var sourceId = e.Data.GetData(NoteTabDragFormat) as string;
+                        if (string.IsNullOrEmpty(sourceId)) return;
+                        e.Effects = DragDropEffects.Move; e.Handled = true;
+                        if (sourceId == target.Id) return;
+                        bool after = e.GetPosition(tab).X > tab.ActualWidth / 2;
+                        Host.MoveTabRelativeTo(sourceId, target.Id, after);
+                    };
+                    var tabMenu = new ContextMenu();
+                    tabMenu.Items.Add(Ui.Item("移出分组", () => Host.DetachGroupTab(target.Id, null)));
+                    tab.ContextMenu = tabMenu;
+                    tabStrip.Children.Add(tab);
+                    tabStates.Add(state);
+                }
+            }
+            string activeId = Host.ActiveGroupTabId(Note.TabGroupId);
+            foreach (var state in tabStates)
+            {
+                state.Active = state.Note.Id == activeId;
+                ApplyTabState(state);
+            }
         }
         private void HandleKeyDown(object sender, KeyEventArgs e)
         {
@@ -300,6 +596,7 @@ namespace DeskPins.App
                     case "top": Toggle("top"); break;
                     case "lock": Toggle("lock"); break;
                     case "roll": ToggleRoll(); break;
+                    case "solo": Host.Solo(Note); break;
                     case "title": var name = Ui.Ask("设置标题", "便签标题", Note.Title); if (name != null) { Note.Title = name; Host.Library.Save(Note); ApplyAppearance(); } break;
                     case "manage": Host.Manage(); break;
                     case "settings": Host.Settings(); break;
@@ -328,7 +625,7 @@ namespace DeskPins.App
                     case "cut": if (TextEditor != null) TextEditor.Cut(); else { ImageEditor.CopySelection(); ImageEditor.FillSelection(false); } break;
                     case "paste-plain": if (TextEditor != null && Clipboard.ContainsText()) TextEditor.InsertText(Clipboard.GetText()); break;
                     case "copy-plain": if (TextEditor != null) { var plain = TextEditor.SelectedPlainText; if (!string.IsNullOrEmpty(plain)) Clipboard.SetText(plain); } break;
-                    case "convert-image": if (!Note.Locked && TextEditor != null && string.IsNullOrWhiteSpace(new TextRange(TextEditor.Document.ContentStart, TextEditor.Document.ContentEnd).Text)) { Note.Kind = NoteKind.Image; Note.Body = new byte[0]; CreateEditor(); QueueSave(); ApplyAppearance(); } break;
+                    case "convert-image": if (contentLoaded && !Note.Locked && TextEditor != null && string.IsNullOrWhiteSpace(new TextRange(TextEditor.Document.ContentStart, TextEditor.Document.ContentEnd).Text)) { Note.Kind = NoteKind.Image; Note.Body = new byte[0]; CreateEditor(); QueueSave(); ApplyAppearance(); } break;
                     case "cycle": Host.Cycle(Note, 1); break;
                     case "cycle-back": Host.Cycle(Note, -1); break;
                     case "undo": if (ImageEditor != null) ImageEditor.Undo(); else TextEditor.Undo(); break;
@@ -360,6 +657,7 @@ namespace DeskPins.App
             m.Items.Add(Ui.Item("置顶", () => Toggle("top"), Host.ShortcutFor("top"), Note.Topmost));
             m.Items.Add(Ui.Item("卷起", () => ToggleRoll(), Host.ShortcutFor("roll"), Note.Rolled));
             m.Items.Add(Ui.Item("锁定内容", () => Toggle("lock"), Host.ShortcutFor("lock"), Note.Locked));
+            m.Items.Add(Ui.Item("Solo", () => Host.Solo(Note), Host.ShortcutFor("solo"), Host.SoloId == Note.Id));
             var opacity = Ui.Sub("不透明度");
             foreach (var percent in new[] { 100, 90, 80, 70, 60, 50, 40, 30, 20 }) { var value = percent; opacity.Items.Add(Ui.Item(value + "%", () => { Note.Opacity = value / 100d; Host.Library.Save(Note); ApplyAppearance(); }, "", Math.Abs(Note.Opacity - value / 100d) < .01)); }
             m.Items.Add(opacity);
@@ -372,7 +670,9 @@ namespace DeskPins.App
             sleep.Items.Add(Ui.Item("重复…", () => Run("repeat"), Host.ShortcutFor("repeat")));
             m.Items.Add(sleep);
             m.Items.Add(new Separator());
-            m.Items.Add(Ui.Item(Note.Attachment == null ? "附着到窗口…" : "修改附着 / 分离…", () => new AttachWindow(Host, Note).ShowDialog()));
+            m.Items.Add(Ui.Item(Note.Attachment == null ? "附着到窗口…" : "修改附着…", () => new AttachWindow(Host, Note).ShowDialog()));
+            if (Note.Attachment != null)
+                m.Items.Add(Ui.Item("Detach", () => { Flush(); Host.Library.Atomic(() => { Note.Attachment = null; Host.Library.Save(Note); }); Host.UpdateAttachments(); }));
             m.Items.Add(Ui.Item("标签…", () => Host.Tags(Note)));
             var organize = Ui.Sub("整理到");
             var stored = Ui.Sub("存入文件夹");
@@ -380,11 +680,20 @@ namespace DeskPins.App
             foreach (var folder in Host.Library.Catalog.Folders) { var f = folder; stored.Items.Add(Ui.Item(Host.FolderPath(f), () => { Flush(); Host.EnsureUnlocked(f); Host.Library.Move(Note, NoteState.Stored, f.Id); })); }
             organize.Items.Add(stored);
             var stacks = Ui.Sub("放入堆叠");
-            stacks.Items.Add(Ui.Item("移出堆叠", () => { Note.StackId = ""; Host.Library.Save(Note); }, enabled: !string.IsNullOrEmpty(Note.StackId)));
+            stacks.Items.Add(Ui.Item("移出堆叠", () => Host.SetNoteStack(Note, ""), enabled: !string.IsNullOrEmpty(Note.StackId)));
             stacks.Items.Add(Ui.Item("新建堆叠…", () => Host.NewStack(Note)));
-            foreach (var stack in Host.Library.Catalog.Stacks) { var st = stack; stacks.Items.Add(Ui.Item(st.Name, () => { Note.StackId = st.Id; Host.Library.Save(Note); }, check: Note.StackId == st.Id)); }
+            foreach (var stack in Host.Library.Catalog.Stacks) { var st = stack; stacks.Items.Add(Ui.Item(st.Name, () => Host.SetNoteStack(Note, st.Id), check: Note.StackId == st.Id)); }
             organize.Items.Add(stacks);
             m.Items.Add(organize);
+            var tabGroup = Ui.Sub("标签组");
+            if (Host.Selected.Count > 1) tabGroup.Items.Add(Ui.Item("合并所选为标签组", () => Host.CreateTabGroup(Host.Selected.Select(id => { Note selected; return Host.Library.Notes.TryGetValue(id, out selected) ? selected : null; }).Where(x => x != null))));
+            foreach (var other in Host.Library.Notes.Values.Where(x => x.Id != Note.Id && x.State == NoteState.Desktop).OrderBy(x => x.Number).Take(20))
+            {
+                var targetNote = other;
+                tabGroup.Items.Add(Ui.Item(Ui.Text("合并到") + " " + targetNote.DisplayTitle, () => Host.AddNoteToGroup(Note, targetNote)));
+            }
+            if (!string.IsNullOrEmpty(Note.TabGroupId)) tabGroup.Items.Add(Ui.Item("移出标签组", () => Host.DetachGroupTab(Note.Id, null)));
+            if (tabGroup.Items.Count > 0) m.Items.Add(tabGroup);
             m.Items.Add(Ui.Item("发送到…", () => { Flush(); Host.SendCustom(Note); }, Host.ShortcutFor("send-many")));
             m.Items.Add(new Separator());
             var behavior = Ui.Sub("显示与行为");
@@ -392,7 +701,6 @@ namespace DeskPins.App
             behavior.Items.Add(Ui.Item("秘密便签", () => Toggle("secret"), "", Note.Secret));
             behavior.Items.Add(Ui.Item("滚动模式", () => Toggle("scroll"), "", Note.Scrollbar));
             behavior.Items.Add(Ui.Item("自动调整高度时固定底边", () => Toggle("stand"), "", Note.Stand));
-            behavior.Items.Add(Ui.Item("仅显示此便签", () => Host.Solo(Note), "", Host.SoloId == Note.Id));
             behavior.Items.Add(new Separator());
             behavior.Items.Add(Ui.Item("设置皮肤…", () => Run("skin"), Host.ShortcutFor("skin")));
             behavior.Items.Add(Ui.Item("恢复默认皮肤", () => { Note.SkinPath = ""; Host.Library.Save(Note); ApplyAppearance(); }));
