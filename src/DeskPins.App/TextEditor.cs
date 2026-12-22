@@ -407,8 +407,8 @@ namespace DeskPins.App
                 case "left": EditingCommands.AlignLeft.Execute(null, this); break;
                 case "center": EditingCommands.AlignCenter.Execute(null, this); break;
                 case "right": EditingCommands.AlignRight.Execute(null, this); break;
-                case "ltr": Selection.ApplyPropertyValue(FlowDocument.FlowDirectionProperty, FlowDirection.LeftToRight); break;
-                case "rtl": Selection.ApplyPropertyValue(FlowDocument.FlowDirectionProperty, FlowDirection.RightToLeft); break;
+                case "ltr": ApplyDirection(FlowDirection.LeftToRight); break;
+                case "rtl": ApplyDirection(FlowDirection.RightToLeft); break;
                 case "date": InsertText(DateTime.Now.ToString("yyyy-MM-dd HH:mm")); break;
                 case "checkbox": InsertText(CheckboxTrailingSpace ? "☐ " : "☐"); break;
                 case "rule": InsertText("\n────────────────────\n"); break;
@@ -505,9 +505,74 @@ namespace DeskPins.App
         public void ToggleDirection()
         {
             if (IsReadOnly) return;
-            var range = Selection.IsEmpty ? new TextRange(Document.ContentStart, Document.ContentEnd) : Selection;
-            FlowDirection direction = Document.FlowDirection == FlowDirection.LeftToRight ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-            range.ApplyPropertyValue(FlowDocument.FlowDirectionProperty, direction);
+            bool wholeDocument = Selection.IsEmpty;
+            var range = wholeDocument ? new TextRange(Document.ContentStart, Document.ContentEnd) : Selection;
+            var paragraphs = ParagraphsInRange(range);
+            if (paragraphs.Count == 0) return;
+            FlowDirection current = wholeDocument
+                ? (paragraphs.Any(p => p.FlowDirection == FlowDirection.RightToLeft) ? FlowDirection.RightToLeft : FlowDirection.LeftToRight)
+                : paragraphs[0].FlowDirection;
+            FlowDirection target = current == FlowDirection.LeftToRight ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+            if (wholeDocument)
+            {
+                // 整篇切换以文档方向为准，并清掉段落 / 行内残留的本地方向，保证再次触发可整体切回。
+                Document.FlowDirection = target;
+                foreach (var paragraph in paragraphs) ClearDirectionLocalValue(paragraph);
+            }
+            else
+            {
+                foreach (var paragraph in paragraphs) SetParagraphDirection(paragraph, target);
+            }
+        }
+        public void ApplyDirection(FlowDirection direction)
+        {
+            if (IsReadOnly) return;
+            if (Selection.IsEmpty)
+            {
+                Document.FlowDirection = direction;
+                foreach (var paragraph in ParagraphsInRange(new TextRange(Document.ContentStart, Document.ContentEnd))) ClearDirectionLocalValue(paragraph);
+            }
+            else foreach (var paragraph in ParagraphsInRange(Selection)) SetParagraphDirection(paragraph, direction);
+        }
+        private List<Paragraph> ParagraphsInRange(TextRange range)
+        {
+            var result = new List<Paragraph>();
+            foreach (var block in Document.Blocks) CollectParagraphs(block, range, result);
+            return result;
+        }
+        private static void CollectParagraphs(Block block, TextRange range, List<Paragraph> result)
+        {
+            var paragraph = block as Paragraph;
+            if (paragraph != null)
+            {
+                if (paragraph.ContentEnd.CompareTo(range.Start) >= 0 && paragraph.ContentStart.CompareTo(range.End) <= 0) result.Add(paragraph);
+                return;
+            }
+            var section = block as Section;
+            if (section != null) { foreach (var child in section.Blocks) CollectParagraphs(child, range, result); return; }
+            var list = block as List;
+            if (list != null) { foreach (var item in list.ListItems) foreach (var child in item.Blocks) CollectParagraphs(child, range, result); return; }
+            var table = block as Table;
+            if (table != null) { foreach (var group in table.RowGroups) foreach (var row in group.Rows) foreach (var cell in row.Cells) foreach (var child in cell.Blocks) CollectParagraphs(child, range, result); }
+        }
+        private static void SetParagraphDirection(Paragraph paragraph, FlowDirection direction)
+        {
+            ClearDirectionLocalValue(paragraph);
+            paragraph.FlowDirection = direction;
+        }
+        private static void ClearDirectionLocalValue(Paragraph paragraph)
+        {
+            paragraph.ClearValue(FrameworkElement.FlowDirectionProperty);
+            ClearInlineDirection(paragraph.Inlines);
+        }
+        private static void ClearInlineDirection(InlineCollection inlines)
+        {
+            foreach (var inline in inlines)
+            {
+                inline.ClearValue(FrameworkElement.FlowDirectionProperty);
+                var span = inline as Span;
+                if (span != null) ClearInlineDirection(span.Inlines);
+            }
         }
         public bool Find(string term)
         {

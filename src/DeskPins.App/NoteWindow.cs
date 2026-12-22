@@ -45,7 +45,7 @@ namespace DeskPins.App
         private DispatcherTimer alarmTimer;
         private DispatcherTimer ghostTimer;
         private bool? ghostTransparent;
-        private bool internalChange, closing, movingGroup, alarming, dirty, resizing, directionChord, indicatorHover;
+        private bool internalChange, closing, movingGroup, alarming, dirty, resizing, directionChord, directionCtrlHeld, directionShiftHeld, indicatorHover;
         private double oldLeft, oldTop;
         private string lastFind = "";
         private int alarmStep;
@@ -116,7 +116,7 @@ namespace DeskPins.App
                 if (src != null) src.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) => { if (msg == 0x0011 || (msg == 0x0016 && w.ToInt64() != 0)) Host.BeginSessionEnding(); else if (msg == 0x0016) Host.CancelSessionEnding(); return IntPtr.Zero; });
                 ApplyGhostState();
             };
-            Activated += (s, e) => { ApplyAppearance(); Host.NoteActivated(this); Host.BringStacksForward(); }; Deactivated += (s, e) => { Flush(); ApplyAppearance(); };
+            Activated += (s, e) => { ApplyAppearance(); Host.NoteActivated(this); Host.BringStacksForward(); }; Deactivated += (s, e) => { ResetDirectionChord(); Flush(); ApplyAppearance(); };
             LocationChanged += Location; SizeChanged += (s, e) => { if (internalChange || Note.Rolled) return; Note.Width = Width; Note.Height = Height; Note.ExpandedHeight = Height; QueueSave(); };
             PreviewKeyDown += HandleKeyDown; PreviewKeyUp += HandleKeyUp;
             PreviewMouseLeftButtonDown += (s, e) => { if (alarming) StopAlarm(false); };
@@ -553,12 +553,12 @@ namespace DeskPins.App
             Key key = e.Key == Key.System ? e.SystemKey : e.Key; var mods = Keyboard.Modifiers;
             if (Host.Library.Catalog.Settings.ShiftCtrlDirection && TextEditor != null)
             {
-                if (key == Key.LeftShift || key == Key.RightShift || key == Key.LeftCtrl || key == Key.RightCtrl)
-                {
-                    if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == (ModifierKeys.Control | ModifierKeys.Shift)) directionChord = true;
-                }
+                if (key == Key.LeftShift || key == Key.RightShift) directionShiftHeld = true;
+                else if (key == Key.LeftCtrl || key == Key.RightCtrl) directionCtrlHeld = true;
                 else directionChord = false;
+                if (directionShiftHeld && directionCtrlHeld) directionChord = true;
             }
+            else { directionChord = directionCtrlHeld = directionShiftHeld = false; }
             if (mods == ModifierKeys.Alt && key == Key.F4) { Run("close"); e.Handled = true; return; }
             if (key == Key.Escape) { ImageEditor?.CancelEdit(); Host.Select(null, false); if (alarming) StopAlarm(false); e.Handled = true; return; }
             if (mods == ModifierKeys.Control && key == Key.F4) { Run("close"); e.Handled = true; return; }
@@ -576,13 +576,18 @@ namespace DeskPins.App
         }
         private void HandleKeyUp(object sender, KeyEventArgs e)
         {
-            if (!Host.Library.Catalog.Settings.ShiftCtrlDirection || TextEditor == null || !directionChord) return;
+            if (!Host.Library.Catalog.Settings.ShiftCtrlDirection || TextEditor == null) { directionChord = directionCtrlHeld = directionShiftHeld = false; return; }
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.LeftShift || key == Key.RightShift || key == Key.LeftCtrl || key == Key.RightCtrl)
+            if (key == Key.LeftShift || key == Key.RightShift) directionShiftHeld = false;
+            else if (key == Key.LeftCtrl || key == Key.RightCtrl) directionCtrlHeld = false;
+            else return;
+            // 两个修饰键都松开后才切换一次，避免重复 KeyUp / 长按重复触发两次开关。
+            if (directionChord && !directionShiftHeld && !directionCtrlHeld)
             {
                 directionChord = false; TextEditor.ToggleDirection(); e.Handled = true;
             }
         }
+        private void ResetDirectionChord() { directionChord = directionCtrlHeld = directionShiftHeld = false; }
         public void Run(string action)
         {
             try

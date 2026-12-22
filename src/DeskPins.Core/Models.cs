@@ -141,7 +141,7 @@ namespace DeskPins.Core
         [DataMember] public bool SearchContent = true, SearchPinFindBar, SearchBarExpanded = true;
         [DataMember] public List<string> SearchTagFilter = new List<string>();
         [DataMember] public bool ShowShadow = true;
-        [DataMember] public bool LinksClickable = true, CheckboxTrailingSpace = true, ShiftCtrlDirection = true;
+        [DataMember] public bool LinksClickable = true, CheckboxTrailingSpace = true, ShiftCtrlDirection;
         // 除内置 http / https / mailto / file 外，用户显式允许点击打开的自定义链接协议。
         [DataMember] public List<string> CustomLinkSchemes = new List<string>();
         [DataMember] public string ScreenGrabUi = "Hole in white overlay", ImageSaveType = "PNG";
@@ -209,7 +209,7 @@ namespace DeskPins.Core
             if (Version < 2)
             {
                 // Upgrade old catalogs without turning every new option into false/zero.
-                ShowShadow = true; LinksClickable = true; CheckboxTrailingSpace = true; ShiftCtrlDirection = true;
+                ShowShadow = true; LinksClickable = true; CheckboxTrailingSpace = true; ShiftCtrlDirection = false;
                 ClickMakesVisible = true; SnapDistance = 10; SnapGap = 2; ImageUndoLevels = 5; AlarmSoundEnabled = true;
                 if (string.IsNullOrWhiteSpace(ScreenGrabUi)) ScreenGrabUi = "Hole in white overlay";
                 if (string.IsNullOrWhiteSpace(ImageSaveType)) ImageSaveType = "PNG";

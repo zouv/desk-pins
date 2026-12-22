@@ -77,6 +77,7 @@
 - 右键菜单弹出会夺走键盘焦点，WPF 默认隐藏非活动选区；TextEditor 必须保持 IsInactiveSelectionHighlightEnabled=true，并继续在 PreviewMouseRightButtonDown 中拦截选区内右键的默认折叠，否则会出现“选中文字后右键，选区渲染消失”。
 - 不要给 WPF List 设置 `List.Padding = 0`：在已加载窗口中会把列表标记挤出布局并让正文贴左（离屏测量看不出来）；Markdown 列表已改用普通段落，WPF List 只保留给旧数据迁移。
 - `TextEditor.NormalizeParagraphMargins` 会在 TextChanged 中改格式，必须用 `normalizing` / `loading` 防止递归和 RTF 加载中途枚举到半成品 List；`MarkdownList` 的层级用零宽空格前缀写入 RTF，读写、PlainText、导出必须一致剔除，否则搜索或复制会出现隐藏字符。
+- 切换文字方向（设置 → 内容 → Shift+Ctrl 方向，默认关闭）：不要用 `TextRange.ApplyPropertyValue(FlowDirectionProperty)` 切换整篇，它不更新 `Document.FlowDirection` 且会在行内留下本地方向，导致第二次只切光标行；`TextEditor.ToggleDirection` 整篇时设 `Document.FlowDirection` 并清除段落 / 行内本地方向，有选区时只改选区覆盖的段落。快捷键在 `NoteWindow.HandleKeyDown / HandleKeyUp` 用独立的 Shift / Ctrl 按住标记，两个修饰键都松开后才切换一次，`Deactivated` 重置，避免重复触发。
 - 引用应用到列表段落时必须把 `TextIndent` 归零，且 TextEditor.NormalizeBlock 检测到引用样式（左边框 / 斜体）时不能再按 MarkdownList 重套负缩进，否则首行会从面板左侧被裁掉；这是 Quote 排版偶发错乱的根因。
 - 行内代码转换后必须单独插入一个使用正文字体 / 字号的空格 Run，否则后续输入会继承 Consolas / 代码底色；任务勾选框 Run 要与后面的文字分开，NormalizeCheckboxes 会把 “☐ 正文” 拆成符号字体勾选框 + 正文字体内容，不能再把整个 Run 改成符号字体。
 - WPF RichTextBox 的 Tab 可能被键盘导航 / 类处理吞掉，只在编辑器 PreviewKeyDown 处理会表现为“按 Tab 没反应”；TextEditor 必须在 Loaded 时挂到所属 Window 的 PreviewKeyDown，并在 Unloaded 时解挂。旧 WPF List 的 IncreaseIndentation 只改段落缩进、不改列表层级，Tab 时先调用 ConvertLegacyLists 再按 MarkdownList 处理。
