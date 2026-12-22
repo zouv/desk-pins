@@ -566,6 +566,16 @@ namespace DeskPins.Tests
                 SendMessage(controlHandle, (int)controlMessage, (IntPtr)1, new IntPtr(0x44504D31)); var controlManager = Field<ManagerWindow>(host, "manager");
                 Check(controlManager != null && controlManager.IsVisible, "external control opens Manage notes");
                 controlManager.Close(); Check(Field<ManagerWindow>(host, "manager") == null, "external control manager closes through the normal path");
+                int controlNotesBefore = host.Library.Notes.Count;
+                SendMessage(controlHandle, (int)controlMessage, (IntPtr)2, new IntPtr(0x44504D31));
+                Check(host.Library.Notes.Count == controlNotesBefore + 1 && host.Library.Notes.Values.Any(x => x.State == NoteState.Desktop), "external control creates a new note");
+                bool controlHiddenBefore = host.Hidden;
+                SendMessage(controlHandle, (int)controlMessage, (IntPtr)3, new IntPtr(0x44504D31));
+                Check(host.Hidden == !controlHiddenBefore, "external control toggles all notes");
+                SendMessage(controlHandle, (int)controlMessage, (IntPtr)3, new IntPtr(0x44504D31));
+                Check(host.Hidden == controlHiddenBefore, "external control toggles all notes back");
+                SendMessage(controlHandle, (int)controlMessage, (IntPtr)2, new IntPtr(0x44504D30));
+                Check(host.Library.Notes.Count == controlNotesBefore + 1, "external control new note requires magic");
                 var activationReveal = host.Windows.Values.First(); activationReveal.Closed += (s, e) => host.ShowAllNotes();
                 host.ToggleAll(); Check(host.Hidden && host.Windows.Count == 0, "bulk hide ignores reentrant activation reveal"); host.ToggleAll(); Check(!host.Hidden, "bulk show works after guarded hide");
                 var transfer = Path.Combine(dir, "transfer.dpx"); host.Library.Catalog.Settings.TransferFile = transfer; var outbound = host.Library.Create(); outbound.PlainText = "transfer content"; host.Library.Save(outbound); host.TransferFile(outbound, false); byte[] originalTransfer = File.ReadAllBytes(transfer); int noteCount = host.Library.Notes.Count; host.ImportTransfer(); Check(host.Library.Notes.Count == noteCount + 1 && new FileInfo(transfer).Length == 0, "transfer consumes only after successful import"); AtomicFile.Write(transfer, originalTransfer); host.ImportTransfer(); Check(host.Library.Notes.Count == noteCount + 1, "transfer retry after interrupted consumption avoids duplicates");

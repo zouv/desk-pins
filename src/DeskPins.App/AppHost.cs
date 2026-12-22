@@ -71,6 +71,8 @@ namespace DeskPins.App
         public const string ControlWindowTitle = "DeskPinsMain";
         public const string ControlMessageName = "DeskPins.Control";
         private const int ControlToggleManage = 1;
+        private const int ControlNewNote = 2;
+        private const int ControlToggleAll = 3;
         private const long ControlMagic = 0x44504D31;
         private static readonly uint ControlMessage = Native.RegisterWindowMessage(ControlMessageName);
         public long WindowCreationMilliseconds;
@@ -108,7 +110,8 @@ namespace DeskPins.App
             if (msg == 0x0016) { if (w.ToInt64() != 0) { BeginSessionEnding(); Application.Current.Dispatcher.BeginInvoke(new Action(() => { try { Exit(); } catch (Exception ex) { Log(ex.Message); } }), DispatcherPriority.Send); } else CancelSessionEnding(); return IntPtr.Zero; }
             if (ControlMessage != 0 && msg == (int)ControlMessage && l.ToInt64() == ControlMagic)
             {
-                if (w.ToInt32() == ControlToggleManage) ToggleManage();
+                int action = w.ToInt32();
+                if (action == ControlToggleManage) ToggleManage(); else if (action == ControlNewNote) New(); else if (action == ControlToggleAll) ToggleAll();
                 handled = true;
                 return IntPtr.Zero;
             }

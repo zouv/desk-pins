@@ -8,7 +8,7 @@
 |---|---|
 | 启动 / 单实例 / 命令行 | Program.Main、ApiService.Identity / Client、AppHost.BeginSessionEnding / CancelSessionEnding |
 | 新建 / 显隐 / 托盘 | AppHost.Start / New / Sync / ToggleAll / ShowAllNotes / BuildTray / BuildTrayMenu / SetHidden / ToggleManage |
-| 外部工具切换管理器 | AppHost.Messages（DeskPins.Control）、ToggleManage |
+| 外部工具触发操作（管理界面 / 新建 / 显隐全部） | AppHost.Messages（DeskPins.Control）、ToggleManage / New / ToggleAll |
 | 定时 / 休眠恢复 | NoteLibrary.Tick / NextDue、RepeatSchedule.Next、AppHost.Schedule / Tick |
 | 附着显隐 | AppHost.UpdateAttachments / EnsureAttachmentHook、AttachWindow |
 | 插件 / 通信 / 设置 | ApiService.Execute / AddMenus、AppHost.ReceiveLoop / Send / ApplySettings |
@@ -24,7 +24,7 @@
 
 - 网络：CArchive 长度帧 + UTF-8 `#sticky` 属性；最大 16 MiB。包含内容、颜色、位置、回复端口；原版 Unicode 与 FORM 等高级字段仍待核验。
 - IPC：按数据目录和当前用户 SID 派生的 Named Pipe，仅当前用户访问；支持部分 Stickies 风格命令和菜单事件，不宣称完整原版 API 兼容。
-- 外部控制：隐藏 `HwndSource`（标题 `DeskPinsMain`）接收注册消息 `DeskPins.Control`；`wParam=1` 切换 Manage notes，`lParam=0x44504D31` 为约定值。消息在 UI 线程调用与 `WM_HOTKEY id=3` 相同的 `ToggleManage()`；应用未运行时窗口不存在，调用方忽略。`ApiService` 另有 `toggle-manage` 诊断命令。
+- 外部控制：隐藏 `HwndSource`（标题 `DeskPinsMain`）接收注册消息 `DeskPins.Control`；`lParam=0x44504D31` 为约定值，`wParam` 指定动作：`1` 切换 Manage notes（`ToggleManage()`）、`2` 新建便签（`New()`）、`3` 切换全部便签显隐（`ToggleAll()`）；分别与 `WM_HOTKEY id=3 / 1 / 2` 走同一函数。应用未运行时窗口不存在，调用方忽略。`ApiService` 另有 `toggle-manage` 诊断命令。
 
 ## 7. 易踩的坑 / 设计取舍
 
