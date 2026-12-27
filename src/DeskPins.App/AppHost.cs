@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -243,19 +243,55 @@ namespace DeskPins.App
             }
             SyncGroupStack(ordered);
         }
-        private void NormalizeGroup(string groupId)
+        private sealed class GroupGeometrySnapshot
+        {
+            public string ActiveId;
+            public double Left, Top, Width, Height;
+            public bool Rolled;
+        }
+        private GroupGeometrySnapshot CaptureGroupGeometry(string groupId)
+        {
+            if (string.IsNullOrEmpty(groupId)) return null;
+            var members = TabGroupMembers(groupId);
+            if (members.Count == 0) return null;
+            string activeId = GroupActiveId(groupId, members);
+            var active = members.FirstOrDefault(m => m.Id == activeId);
+            NoteWindow window;
+            if (active == null || (!Windows.TryGetValue(active.Id, out window) && !hiddenWindows.TryGetValue(active.Id, out window))) return null;
+            return new GroupGeometrySnapshot { ActiveId = active.Id, Left = window.Left, Top = window.Top, Width = window.Width, Height = window.Height, Rolled = active.Rolled };
+        }
+        private void ApplyGroupGeometry(Note active, GroupGeometrySnapshot snapshot)
+        {
+            if (active == null || snapshot == null || active.Id == snapshot.ActiveId) return;
+            active.Left = snapshot.Left; active.Top = snapshot.Top; active.Width = snapshot.Width;
+            active.Rolled = snapshot.Rolled;
+            if (!active.Rolled) { active.Height = snapshot.Height; active.ExpandedHeight = snapshot.Height; }
+        }
+        // 组的活动页签变化（搬出 / 合并 / 移出）时，把原组窗口的几何保留给新的活动页签，避免整组窗口跳回旧尺寸位置。
+        private void NormalizeGroup(string groupId, GroupGeometrySnapshot geometry = null)
         {
             if (string.IsNullOrEmpty(groupId)) return;
             var members = TabGroupMembers(groupId);
             if (members.Count <= 1)
             {
-                if (members.Count == 1) { var single = members[0]; single.TabGroupId = ""; single.TabOrder = 0; Library.Save(single); }
+                if (members.Count == 1)
+                {
+                    var single = members[0]; single.TabGroupId = ""; single.TabOrder = 0;
+                    ApplyGroupGeometry(single, geometry);
+                    Library.Save(single);
+                }
                 Library.Catalog.TabGroupActive.Remove(groupId);
                 return;
             }
             for (int i = 0; i < members.Count; i++) if (members[i].TabOrder != i) { members[i].TabOrder = i; Library.Save(members[i]); }
             SyncGroupStack(members);
-            Library.Catalog.TabGroupActive[groupId] = GroupActiveId(groupId, members);
+            string activeId = GroupActiveId(groupId, members);
+            Library.Catalog.TabGroupActive[groupId] = activeId;
+            if (geometry != null && activeId != geometry.ActiveId)
+            {
+                var active = members.FirstOrDefault(m => m.Id == activeId);
+                if (active != null) { ApplyGroupGeometry(active, geometry); Library.Save(active); }
+            }
         }
         public void SetNoteStack(Note n, string stackId)
         {
@@ -272,11 +308,13 @@ namespace DeskPins.App
             if (list.Count < 2) return;
             FlushAll();
             var oldGroups = new HashSet<string>(list.Where(n => !string.IsNullOrEmpty(n.TabGroupId)).Select(n => n.TabGroupId));
+            var oldGeometries = new Dictionary<string, GroupGeometrySnapshot>();
+            foreach (var old in oldGroups) oldGeometries[old] = CaptureGroupGeometry(old);
             string groupId = Guid.NewGuid().ToString("N");
             AssignTabGroup(list, groupId);
             var activeMember = list.FirstOrDefault(n => Windows.ContainsKey(n.Id));
             Library.Catalog.TabGroupActive[groupId] = activeMember != null ? activeMember.Id : list[0].Id;
-            foreach (var old in oldGroups) NormalizeGroup(old);
+            foreach (var old in oldGroups) { GroupGeometrySnapshot geometry; oldGeometries.TryGetValue(old, out geometry); NormalizeGroup(old, geometry); }
             Library.SaveCatalog();
             Sync();
         }
@@ -287,6 +325,7 @@ namespace DeskPins.App
             if (!string.IsNullOrEmpty(target.TabGroupId) && target.TabGroupId == note.TabGroupId) return;
             FlushNote(note); FlushNote(target);
             string oldGroup = note.TabGroupId;
+            var oldGeometry = CaptureGroupGeometry(oldGroup);
             if (!string.IsNullOrEmpty(oldGroup)) { note.TabGroupId = ""; note.TabOrder = 0; Library.Save(note); }
             if (string.IsNullOrEmpty(target.TabGroupId))
             {
@@ -304,7 +343,7 @@ namespace DeskPins.App
                 AssignTabGroup(members, groupId);
                 GroupActiveId(groupId, members);
             }
-            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup);
+            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup, oldGeometry);
             Library.SaveCatalog();
             Sync();
         }
@@ -351,6 +390,7 @@ namespace DeskPins.App
                 Library.SaveCatalog(); Sync(); return;
             }
             string oldGroup = sourceGroup;
+            var oldGeometry = CaptureGroupGeometry(oldGroup);
             if (!string.IsNullOrEmpty(oldGroup)) { source.TabGroupId = ""; source.TabOrder = 0; Library.Save(source); }
             if (string.IsNullOrEmpty(targetGroup))
             {
@@ -369,7 +409,7 @@ namespace DeskPins.App
                 AssignTabGroup(members, targetGroup);
                 GroupActiveId(targetGroup, members);
             }
-            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup);
+            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup, oldGeometry);
             Library.SaveCatalog();
             Sync();
         }
@@ -390,12 +430,13 @@ namespace DeskPins.App
                 AssignTabGroup(ordered, destinationGroup);
                 Library.SaveCatalog(); Sync(); return;
             }
+            var oldGeometry = CaptureGroupGeometry(oldGroup);
             if (!string.IsNullOrEmpty(oldGroup)) { source.TabGroupId = ""; source.TabOrder = 0; Library.Save(source); }
             var members = TabGroupMembers(destinationGroup);
             members.Add(source);
             AssignTabGroup(members, destinationGroup);
             GroupActiveId(destinationGroup, members);
-            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup);
+            if (!string.IsNullOrEmpty(oldGroup)) NormalizeGroup(oldGroup, oldGeometry);
             Library.SaveCatalog();
             Sync();
         }
@@ -409,6 +450,7 @@ namespace DeskPins.App
             moving = moving.Where(m => m.Id != target.Id).ToList();
             if (moving.Count == 0) return;
             string oldGroup = source.TabGroupId;
+            var oldGeometry = CaptureGroupGeometry(oldGroup);
             foreach (var member in moving) { member.TabGroupId = ""; member.TabOrder = 0; Library.Save(member); }
             string destinationGroup;
             if (string.IsNullOrEmpty(target.TabGroupId))
@@ -430,7 +472,7 @@ namespace DeskPins.App
                 AssignTabGroup(ordered, destinationGroup);
                 Library.Catalog.TabGroupActive[destinationGroup] = ordered.Any(m => m.Id == existingActive) ? existingActive : target.Id;
             }
-            if (!string.IsNullOrEmpty(oldGroup) && oldGroup != destinationGroup) NormalizeGroup(oldGroup);
+            if (!string.IsNullOrEmpty(oldGroup) && oldGroup != destinationGroup) NormalizeGroup(oldGroup, oldGeometry);
             Library.SaveCatalog();
             Sync();
         }
@@ -468,6 +510,7 @@ namespace DeskPins.App
             if (!Library.Notes.TryGetValue(noteId ?? "", out n) || string.IsNullOrEmpty(n.TabGroupId)) return;
             FlushNote(n);
             string oldGroup = n.TabGroupId;
+            var oldGeometry = CaptureGroupGeometry(oldGroup);
             NoteWindow window;
             if (Windows.TryGetValue(n.Id, out window) || hiddenWindows.TryGetValue(n.Id, out window))
             {
@@ -478,7 +521,7 @@ namespace DeskPins.App
             }
             n.TabGroupId = ""; n.TabOrder = 0;
             Library.Save(n);
-            NormalizeGroup(oldGroup);
+            NormalizeGroup(oldGroup, oldGeometry);
             Library.SaveCatalog();
             Sync();
             if (!testMode && Windows.TryGetValue(n.Id, out window))

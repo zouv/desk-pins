@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -27,7 +27,7 @@ namespace DeskPins.Core
         [DataMember] public double Left = 140, Top = 140, Width = 260, Height = 190, ExpandedHeight = 190;
         [DataMember] public double? ExpandedLeft, ExpandedTop, RolledLeft, RolledTop;
         [DataMember] public string Color = "#FFFFB4", Foreground = "#000000", FontName = "Verdana";
-        [DataMember] public double FontSize = 10, Opacity = 1;
+        [DataMember] public double FontSize = 12, Opacity = 1;
         [DataMember] public bool Topmost, Rolled, Locked, Ghost, Secret, Scrollbar, Stand, Encrypted;
         [DataMember] public string FolderId = "", StackId = "", TabGroupId = "", RecurrenceSourceId = "", Source = "", SkinPath = "";
         [DataMember] public int TabOrder;
@@ -106,7 +106,7 @@ namespace DeskPins.Core
     public sealed class NoteStyle
     {
         [DataMember] public string Name = "默认", Color = "#FFFFB4", Foreground = "#000000", FontName = "Verdana";
-        [DataMember] public double FontSize = 10, Opacity = 1;
+        [DataMember] public double FontSize = 12, Opacity = 1;
         [DataMember] public int TabWidth = 50;
         [DataMember] public bool Topmost;
         public void Apply(Note n) { n.Color = Color; n.Foreground = Foreground; n.FontName = FontName; n.FontSize = Math.Max(1, Math.Round(FontSize, MidpointRounding.AwayFromZero)); n.Opacity = Opacity; n.Topmost = Topmost; }
@@ -114,7 +114,7 @@ namespace DeskPins.Core
     [DataContract]
     public sealed class Settings
     {
-        [DataMember] public int Version = 5;
+        [DataMember] public int Version = 6;
         [DataMember] public bool Snap = true, DoubleClickRoll = true, PreventDuplicates = true;
         [DataMember] public bool AlarmFlash = true, AlarmJiggle, AlarmLoop, Networking, UseDns, EmailEnabled, AutoStart, CompactList;
         [DataMember] public int SnoozeMinutes = 5, NetworkPort = 52673, SmtpPort = 587, BackupHours = 24, BackupRetentionDays = 100, ClosedRetentionDays = 0;
@@ -158,7 +158,9 @@ namespace DeskPins.Core
         [DataMember] public string DoubleClickAction = "none";
         [DataMember] public bool RolledDifferentPosition, LockPreventsMove, KeepOnScreen;
         [DataMember] public string DefaultFontName = "Verdana";
-        [DataMember] public double DefaultFontSize = 10, ZoomMinFontSize = 5, ZoomMaxFontSize = 150;
+        [DataMember] public double DefaultFontSize = 12, ZoomMinFontSize = 5, ZoomMaxFontSize = 150;
+        // 新建便签默认开启滚动模式；旧目录没有该字段，反序列化会得到 false，由 Normalize 按版本补默认 true。
+        [DataMember] public bool DefaultScrollbar = true;
         public void Normalize()
         {
             if (LastBackupUtc == DateTime.MinValue) LastBackupUtc = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
@@ -200,7 +202,7 @@ namespace DeskPins.Core
             NetworkPort = Math.Max(1, Math.Min(65535, NetworkPort)); SnoozeMinutes = Math.Max(1, SnoozeMinutes);
             TomorrowHour = Math.Max(0, Math.Min(23, TomorrowHour));
             if (string.IsNullOrWhiteSpace(DefaultFontName)) DefaultFontName = "Verdana";
-            if (double.IsNaN(DefaultFontSize) || double.IsInfinity(DefaultFontSize) || DefaultFontSize <= 0) DefaultFontSize = 10;
+            if (double.IsNaN(DefaultFontSize) || double.IsInfinity(DefaultFontSize) || DefaultFontSize <= 0) DefaultFontSize = 12;
             DefaultFontSize = Math.Max(1, Math.Min(200, Math.Round(DefaultFontSize, MidpointRounding.AwayFromZero)));
             if (double.IsNaN(ZoomMinFontSize) || double.IsInfinity(ZoomMinFontSize) || ZoomMinFontSize <= 0) ZoomMinFontSize = 5;
             if (double.IsNaN(ZoomMaxFontSize) || double.IsInfinity(ZoomMaxFontSize) || ZoomMaxFontSize <= 0) ZoomMaxFontSize = 150;
@@ -235,6 +237,12 @@ namespace DeskPins.Core
                 // 旧目录没有自动备份保留上限字段；反序列化会得到 0，这里补默认 100 天。
                 BackupRetentionDays = 100;
                 Version = 5;
+            }
+            if (Version < 6)
+            {
+                // 旧目录没有默认滚动模式字段；反序列化会得到 false，这里补默认开启。
+                DefaultScrollbar = true;
+                Version = 6;
             }
             if (BackupRetentionDays < 0) BackupRetentionDays = 100;
             foreach (var style in Styles) if (style.TabWidth <= 0) style.TabWidth = 50;

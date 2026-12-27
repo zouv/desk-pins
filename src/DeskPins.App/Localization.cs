@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 namespace DeskPins.App
 {
@@ -245,7 +245,12 @@ namespace DeskPins.App
             {"设置标题…", "Set title…"}, {"设置颜色…", "Set color…"}, {"双击修改标题", "Double-click to edit title"}, {"设为样式", "Apply style"}, {"卷起", "Roll up"},
             {"不透明度", "Opacity"}, {"整理到", "Organize into"}, {"显示与行为", "Display and behavior"}, {"导出与传输", "Export and transfer"},
             {"点击穿透", "Click-through"}, {"自动调整高度时固定底边", "Keep bottom edge when auto-sizing"}, {"仅显示此便签", "Show only this note"}, {"秘密便签", "Secret note"},
-            {"滚动模式", "Scroll mode"}, {"底部固定（Stand）", "Stand"}, {"取消 Solo", "Stop solo"},
+            {"滚动模式", "Scroll mode"}, {"打开便签时默认开启滚动模式", "Enable scroll mode by default for new notes"}, {"底部固定（Stand）", "Stand"}, {"取消 Solo", "Stop solo"},
+            {"常规", "General"}, {"窗口行为", "Window behavior"}, {"网络监听", "Network listener"}, {"邮件发送", "Email sending"},
+            {"恢复默认设置", "Restore defaults"}, {"恢复默认设置？未保存的修改将被覆盖。", "Restore default settings? Unsaved changes will be overwritten."},
+            {"已恢复默认设置（尚未保存）。", "Default settings restored (not saved yet)."},
+            {"有未保存的修改，确定放弃并关闭设置窗口？", "There are unsaved changes. Discard them and close Settings?"},
+            {"请按下新的按键组合（Esc 取消）", "Press the new key combination (Esc to cancel)"},
             {"Solo / 仅显示此便签", "Solo / show only this note"}, {"闹钟…", "Alarm…"}, {"休眠", "Sleep"},
             {"明天", "Tomorrow"}, {"自定义…", "Custom…"}, {"重复…", "Repeat…"},
             {"附着到窗口…", "Attach to window…"}, {"修改附着 / 分离…", "Change attachment / detach…"}, {"修改附着…", "Change attachment…"}, {"Detach", "Detach"}, {"标签…", "Tags…"},

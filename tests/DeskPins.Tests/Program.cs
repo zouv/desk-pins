@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -170,7 +170,7 @@ namespace DeskPins.Tests
             var settings = new Settings { DisabledShortcuts = null }; settings.Normalize();
             Check(settings.DisabledShortcuts != null, "disabled shortcut memory normalizes");
             var migrated = new Settings { Version = 0, DoubleClickRoll = true }; migrated.Normalize();
-            Check(migrated.Version == 5 && migrated.SnapDistance == 10 && migrated.LinksClickable && migrated.ClickMakesVisible && migrated.AlarmSoundEnabled && migrated.MarkdownAutoFormat && migrated.BackupRetentionDays == 100 && migrated.HighlightColors.Count == 7 && migrated.DoubleClickAction == "roll" && migrated.SearchDesktop && migrated.SearchContent && migrated.SearchBarExpanded, "settings migration keeps new defaults");
+            Check(migrated.Version == 6 && migrated.SnapDistance == 10 && migrated.LinksClickable && migrated.ClickMakesVisible && migrated.AlarmSoundEnabled && migrated.MarkdownAutoFormat && migrated.BackupRetentionDays == 100 && migrated.DefaultScrollbar && migrated.HighlightColors.Count == 7 && migrated.DoubleClickAction == "roll" && migrated.SearchDesktop && migrated.SearchContent && migrated.SearchBarExpanded, "settings migration keeps new defaults");
             Check(migrated.ZoomMinFontSize == 5 && migrated.ZoomMaxFontSize == 150, "legacy settings receive integer zoom font limits");
             var zoomRoundTrip = Json.Read<Settings>(Json.Bytes(new Settings { ZoomMinFontSize = 9, ZoomMaxFontSize = 80 }));
             Check(zoomRoundTrip.ZoomMinFontSize == 9 && zoomRoundTrip.ZoomMaxFontSize == 80, "integer zoom font limits persist in settings JSON");
@@ -178,6 +178,10 @@ namespace DeskPins.Tests
             Check(decimalZoom.ZoomMinFontSize == 10 && decimalZoom.ZoomMaxFontSize == 150, "legacy decimal zoom limits normalize to integers");
             var defaultFont = new Settings { DefaultFontName = "", DefaultFontSize = 10.6 }; defaultFont.Normalize();
             Check(defaultFont.DefaultFontName == "Verdana" && defaultFont.DefaultFontSize == 11, "new note default font normalizes to a name and integer pixels");
+            var freshSettings = new Settings(); freshSettings.Normalize();
+            Check(freshSettings.DefaultFontSize == 12 && freshSettings.DefaultScrollbar, "new settings default to 12px font and scroll mode enabled");
+            var legacyScroll = new Settings { Version = 5 }; legacyScroll.Normalize();
+            Check(legacyScroll.DefaultScrollbar && legacyScroll.Version == 6, "legacy settings gain scroll mode default without losing other values");
             var defaultFontRoundTrip = Json.Read<Settings>(Json.Bytes(new Settings { DefaultFontName = "Consolas", DefaultFontSize = 16 }));
             Check(defaultFontRoundTrip.DefaultFontName == "Consolas" && defaultFontRoundTrip.DefaultFontSize == 16, "new note default font persists in settings JSON");
             var nonRolling = new Settings { Version = 0, DoubleClickRoll = false }; nonRolling.Normalize();
@@ -382,10 +386,22 @@ namespace DeskPins.Tests
                 h.Sync();
                 var menu = (System.Windows.Controls.ContextMenu)typeof(NoteWindow).GetMethod("Menu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(h.Windows[a.Id], null);
                 Check(MenuItems(menu.Items).Any(m => m.Header.ToString() == Ui.Text("标签组")), "note menu exposes tab group actions");
-                var d = h.Library.Create(); d.Title = "Tab D"; d.PlainText = "D"; d.Body = new byte[0]; d.StackId = stackA.Id; h.Library.Save(d); h.Sync();
+                    var d = h.Library.Create(); d.Title = "Tab D"; d.PlainText = "D"; d.Body = new byte[0]; d.StackId = stackA.Id; h.Library.Save(d); h.Sync();
                 h.MergeNoteInto(d, b);
                 Check(d.TabGroupId == a.TabGroupId && d.TabOrder == 2 && c.TabOrder == 3 && d.StackId == stackB.Id, "dragging note into a title bar merges after target and follows primary stack");
-                foreach (var note in new[] { a, b, c, d }) if (h.Library.Notes.ContainsKey(note.Id)) h.Library.Delete(note);
+                var e = h.Library.Create(); e.Title = "Tab E"; e.PlainText = "E"; e.Body = new byte[0]; e.Left = 120; e.Top = 130; e.Width = 333; e.Height = 222; e.ExpandedHeight = 222; h.Library.Save(e);
+                var f = h.Library.Create(); f.Title = "Tab F"; f.PlainText = "F"; f.Body = new byte[0]; f.Left = 500; f.Top = 510; f.Width = 240; f.Height = 180; f.ExpandedHeight = 180; h.Library.Save(f);
+                var g = h.Library.Create(); g.Title = "Tab G"; g.PlainText = "G"; g.Body = new byte[0]; h.Library.Save(g);
+                h.Sync();
+                h.CreateTabGroup(new[] { e, f });
+                Check(h.ActiveGroupTabId(e.TabGroupId) == e.Id, "new tab group keeps the first visible note active");
+                h.DetachGroupTab(e.Id, null);
+                Check(f.TabGroupId == "" && f.Width == 333 && f.Height == 222 && f.Left == 120 && f.Top == 130, "detaching the active tab keeps the remaining group window geometry");
+                h.Sync();
+                h.CreateTabGroup(new[] { f, g });
+                h.MoveTabRelativeTo(f.Id, e.Id, true);
+                Check(g.TabGroupId == "" && g.Width == 333 && g.Height == 222 && g.Left == 120 && g.Top == 130, "moving the active tab out keeps the original group window geometry");
+                foreach (var note in new[] { a, b, c, d, e, f, g }) if (h.Library.Notes.ContainsKey(note.Id)) h.Library.Delete(note);
                 h.Sync();
             }
         }
@@ -405,7 +421,7 @@ namespace DeskPins.Tests
             Check(AppHost.PruneAutomaticBackups(folder, 100, now) == 1 && !File.Exists(oldAuto) && File.Exists(recentAuto), "backup retention removes expired automatic backups");
             Check(File.Exists(oldSafety) && File.Exists(oldOther), "backup retention keeps non-automatic files");
             var retentionSettings = new Settings { Version = 0 }; retentionSettings.Normalize();
-            Check(retentionSettings.Version == 5 && retentionSettings.BackupRetentionDays == 100, "settings migration adds default backup retention");
+            Check(retentionSettings.Version == 6 && retentionSettings.BackupRetentionDays == 100 && retentionSettings.DefaultScrollbar, "settings migration adds default backup retention");
             var retentionRoundTrip = Json.Read<Settings>(Json.Bytes(new Settings { BackupRetentionDays = 42 })); retentionRoundTrip.Normalize();
             Check(retentionRoundTrip.BackupRetentionDays == 42, "backup retention days persist in settings JSON");
         }
@@ -493,13 +509,13 @@ namespace DeskPins.Tests
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; MarkdownTests(); RestoreSafetyTests(dir); var visual = new System.Windows.Media.DrawingVisual(); using (var dc = visual.RenderOpen()) dc.DrawRectangle(System.Windows.Media.Brushes.Yellow, null, new Rect(0, 0, 10, 10)); var target = new System.Windows.Media.Imaging.RenderTargetBitmap(10, 10, 96, 96, System.Windows.Media.PixelFormats.Pbgra32); target.Render(visual); byte[] rendered = new byte[400]; target.CopyPixels(rendered, 40, 0); bool rasterAvailable = rendered.Any(b => b != 0); if (rasterAvailable) Check(true, "WPF pixel rendering"); else Console.WriteLine("SKIP WPF visual pixels: graphics capture unavailable in this environment"); using (var host = new AppHost(Path.Combine(dir, "ui"), true))
             {
                 var n = host.Library.Create(); n.PlainText = "WPF 编辑器\n☐ item"; n.Body = new byte[0]; host.Library.Save(n); host.Sync(); var w = host.Windows[n.Id]; Check(w.TextEditor != null, "WPF text window created"); w.TextEditor.SelectAll(); w.TextEditor.Format("bold"); w.Flush(); Check(n.Body.Length > 30 && n.PlainText.Contains("WPF"), "WPF RTF serialization"); var editor = new TextEditor(); editor.Read(n); Check(new System.Windows.Documents.TextRange(editor.Document.ContentStart, editor.Document.ContentEnd).Text.Contains("WPF"), "WPF RTF reload");
-                host.Library.Catalog.Settings.ZoomMinFontSize = 10; host.Library.Catalog.Settings.ZoomMaxFontSize = 12;
+                host.Library.Catalog.Settings.ZoomMinFontSize = 12; host.Library.Catalog.Settings.ZoomMaxFontSize = 14;
                 w.TextEditor.Focus(); var zoomFocus = System.Windows.Input.Keyboard.FocusedElement; w.Zoom(-120);
                 var zoomTip = Descendants((DependencyObject)w.Content).OfType<System.Windows.Controls.Border>().Single(b => object.Equals(b.Tag, "FontSizeTip"));
                 var zoomTipText = Descendants(zoomTip).OfType<System.Windows.Controls.TextBlock>().Single(t => object.Equals(t.Tag, "FontSizeTipText"));
-                Check(zoomTip.Visibility == Visibility.Visible && zoomTipText.Text == Ui.Text("字号：") + "10 px", "Ctrl wheel zoom enforces minimum size and shows integer pixels");
+                Check(zoomTip.Visibility == Visibility.Visible && zoomTipText.Text == Ui.Text("字号：") + "12 px", "Ctrl wheel zoom enforces minimum size and shows integer pixels");
                 Check(!zoomTip.Focusable && !zoomTip.IsHitTestVisible && System.Windows.Input.Keyboard.FocusedElement == zoomFocus, "font size tip does not steal focus or mouse input");
-                w.Zoom(120); w.Zoom(120); Check(zoomTipText.Text == Ui.Text("字号：") + "12 px", "Ctrl wheel zoom enforces maximum size and refreshes tip");
+                w.Zoom(120); w.Zoom(120); Check(zoomTipText.Text == Ui.Text("字号：") + "14 px", "Ctrl wheel zoom enforces maximum size and refreshes tip");
                 Layout(w, 320, 240, "note-font-size-tip");
                 var zoomTipDelay = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) }; var zoomTipFrame = new System.Windows.Threading.DispatcherFrame();
                 zoomTipDelay.Tick += (s, e) => { zoomTipDelay.Stop(); zoomTipFrame.Continue = false; }; zoomTipDelay.Start(); System.Windows.Threading.Dispatcher.PushFrame(zoomTipFrame);
@@ -1151,10 +1167,11 @@ namespace DeskPins.Tests
             Ui.LoadLanguage("en-US"); var englishFormatDialog = new TextFormatWindow(noSelectionEditor); Check(englishFormatDialog.Title == "Format all text" && Descendants((DependencyObject)englishFormatDialog.Content).OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == "Font size (px)"), "format dialog translates title and font size label"); Layout(englishFormatDialog, 540, 560, "text-format-en"); Ui.LoadLanguage("zh-CN");
             var decimalNote = new Note { FontName = "Verdana", FontSize = 10.6, PlainText = "decimal" }; var decimalEditor = new TextEditor(); decimalEditor.Read(decimalNote); decimalEditor.SelectAll(); Check((double)decimalEditor.Selection.GetPropertyValue(System.Windows.Documents.TextElement.FontSizeProperty) == 11, "editor normalizes loaded font size to integer pixels");
             host.Library.Catalog.Settings.DefaultFontName = "Consolas"; host.Library.Catalog.Settings.DefaultFontSize = 17; host.Library.Catalog.Settings.Styles[0].FontName = "Arial"; host.Library.Catalog.Settings.Styles[0].FontSize = 30;
-            var desktopDefault = host.Library.Create(); Check(desktopDefault.FontName == "Consolas" && desktopDefault.FontSize == 17, "desktop note creation uses configured default font and size");
+            var desktopDefault = host.Library.Create(); Check(desktopDefault.FontName == "Consolas" && desktopDefault.FontSize == 17 && desktopDefault.Scrollbar, "desktop note creation uses configured default font, size and scroll mode");
+            host.Library.Catalog.Settings.DefaultScrollbar = false; var noScrollNote = host.Library.Create(); Check(!noScrollNote.Scrollbar, "new note scroll mode follows the default setting"); host.Library.Catalog.Settings.DefaultScrollbar = true;
             var managerCount = host.Library.Notes.Count; typeof(ManagerWindow).GetMethod("NewNoteForSelection", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(manager, null);
             var managerDefault = host.Library.Notes.Values.OrderByDescending(n => n.CreatedUtc).First(); Check(host.Library.Notes.Count == managerCount + 1 && managerDefault.FontName == "Consolas" && managerDefault.FontSize == 17, "manager note creation uses the same default font and size");
-            host.Library.Catalog.Settings.DefaultFontName = "Verdana"; host.Library.Catalog.Settings.DefaultFontSize = 10;
+            host.Library.Catalog.Settings.DefaultFontName = "Verdana"; host.Library.Catalog.Settings.DefaultFontSize = 12;
             var noteMenu = (System.Windows.Controls.ContextMenu)typeof(NoteWindow).GetMethod("Menu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(textWindow, null);
             var noteMenuHeaders = noteMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header.ToString()).ToList();
             Check(noteMenuHeaders.IndexOf(Ui.Text("新建便签")) >= 0 && noteMenuHeaders.IndexOf(Ui.Text("管理便签…")) > noteMenuHeaders.IndexOf(Ui.Text("新建便签")), "note menu adds New note above Manage notes");
@@ -1409,7 +1426,12 @@ namespace DeskPins.Tests
             for (int i = 0; i < navigation.Items.Count; i++) { navigation.SelectedIndex = i; Layout(configuration, 900, 640, "settings-" + i); }
             navigation.SelectedIndex = 2; var appearanceDraft = Field<Settings>(configuration, "settings"); Layout(configuration, 900, 640, "settings-appearance-default-font");
             var defaultFontBox = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.ComboBox>().Single(c => System.Windows.Automation.AutomationProperties.GetName(c) == Ui.Text("默认字体"));
+            defaultFontBox.ApplyTemplate(); Check(defaultFontBox.Template.FindName("PART_Popup", defaultFontBox) is System.Windows.Controls.Primitives.Popup, "settings dropdowns use the flat themed template");
             var defaultSizeBox = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.TextBox>().Single(c => System.Windows.Automation.AutomationProperties.GetName(c) == Ui.Text("默认字号（px）"));
+            Check(defaultSizeBox.Text == "12", "settings appearance shows 12px as the default new-note font size");
+            var scrollDefaultToggle = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Primitives.ToggleButton>().Single(t => System.Windows.Automation.AutomationProperties.GetName(t) == Ui.Text("打开便签时默认开启滚动模式"));
+            Check(scrollDefaultToggle.IsChecked == true && appearanceDraft.DefaultScrollbar, "settings appearance scroll mode default is checked");
+            scrollDefaultToggle.IsChecked = false; Check(!appearanceDraft.DefaultScrollbar, "settings appearance edits default scroll mode"); scrollDefaultToggle.IsChecked = true;
             defaultFontBox.SelectedItem = defaultFontBox.Items.Cast<object>().First(item => item.ToString().Contains("Consolas")); defaultSizeBox.Text = "16";
             Check(appearanceDraft.DefaultFontName == "Consolas" && appearanceDraft.DefaultFontSize == 16, "settings appearance page edits default note font and integer pixel size");
             defaultSizeBox.Text = "10.5"; Check(System.Windows.Automation.AutomationProperties.GetHelpText(defaultSizeBox).Length > 0 && appearanceDraft.DefaultFontSize == 16, "default note font size rejects decimal input"); defaultSizeBox.Text = "10";
@@ -1491,7 +1513,10 @@ namespace DeskPins.Tests
             Check(styleSelector.SelectedIndex == 0 && styleSelector.Items[0].ToString().Contains("Renamed style"), "style name refreshes without changing selection");
             navigation.SelectedIndex = 7;
             var hotkeyTabs = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.TabControl>().Single();
-            Check(hotkeyTabs.Items.Count == 2, "settings separates global and in-app shortcuts");
+            Check(hotkeyTabs.Items.Count == 2 && hotkeyTabs.ItemContainerStyle != null, "settings separates global and in-app shortcuts with themed tabs");
+            Check(Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Button>().Any(b => b.Content?.ToString() == Ui.Text("恢复默认设置")), "settings footer exposes restore defaults");
+            var modifierChecks = Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.CheckBox>().Where(c => c.Content?.ToString() == "Ctrl").ToArray();
+            Check(modifierChecks.Length > 0 && modifierChecks.All(c => c.Style != null), "settings modifier checkboxes use the themed style");
             hotkeyTabs.SelectedIndex = 0; Layout(configuration, 900, 640, "settings-hotkeys-global");
             Check(Descendants((DependencyObject)configuration.Content).OfType<System.Windows.Controls.Primitives.ToggleButton>().Any(c => object.Equals(c.Tag, "global-manage")), "global manage shortcut can be configured");
             hotkeyTabs.SelectedIndex = 1; Layout(configuration, 900, 640, "settings-hotkeys-app");

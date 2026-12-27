@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DeskPins.Core;
 
 namespace DeskPins.App
@@ -52,10 +53,12 @@ namespace DeskPins.App
         private ListBox navigation;
         private ContentControl pageHost;
         private int category;
-        private bool rebuilding, validationStatus;
+        private bool rebuilding, validationStatus, dirty, allowClose;
         private string smtpPassword = "";
         private string pendingDataDirectory;
         private string appliedDataDirectory;
+        private ScrollViewer pageScroll;
+        private ComboBox styleCombo;
 
         public SettingsWindow(AppHost host)
         {
@@ -74,11 +77,17 @@ namespace DeskPins.App
             Ui.FitDialog(this, 800, 520);
             BuildWindow();
             Closed += (s, e) => { try { Ui.LoadLanguage(originalLanguage); } catch { } };
+            Closing += (s, e) =>
+            {
+                if (!allowClose && dirty && IsVisible && !host.Exiting && !Ui.Confirm("有未保存的修改，确定放弃并关闭设置窗口？", this)) e.Cancel = true;
+            };
+            Loaded += (s, e) => { if (navigation != null && !navigation.IsKeyboardFocusWithin && !IsKeyboardFocusWithin) navigation.Focus(); };
         }
 
         private void BuildWindow()
         {
             rebuilding = true;
+            double offset = pageScroll != null ? pageScroll.VerticalOffset : 0;
             Title = Ui.Text("DeskPins 设置");
             var root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -96,31 +105,37 @@ namespace DeskPins.App
             };
             navigation.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
             for (int i = 0; i < categoryNames.Length; i++) navigation.Items.Add(NavigationItem(i));
-            navigation.SelectionChanged += (s, e) => { if (rebuilding) return; category = Math.Max(0, navigation.SelectedIndex); ShowPage(); };
+            navigation.SelectionChanged += (s, e) => { if (rebuilding) return; pageScroll = null; category = Math.Max(0, navigation.SelectedIndex); ShowPage(); };
             var navigationHost = new Border { Background = UiTheme.Background, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(0, 0, 1, 0), Child = navigation };
             body.Children.Add(navigationHost);
 
-            pageHost = new ContentControl { Margin = new Thickness(32, 22, 32, 18), HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+            pageHost = new ContentControl { Margin = new Thickness(28, 20, 28, 18), HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
             Grid.SetColumn(pageHost, 1);
             body.Children.Add(pageHost);
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var save = Ui.PrimaryButton("保存", Save, 84); save.IsDefault = true; buttons.Children.Add(save);
-            var cancel = Ui.Button("取消", () => Close()); cancel.IsCancel = true; cancel.MinWidth = 84; buttons.Children.Add(cancel);
+            var save = Ui.PrimaryButton("保存", Save, 88); save.IsDefault = true; save.Margin = new Thickness(0); buttons.Children.Add(save);
+            var cancel = Ui.Button("取消", () => Close()); cancel.IsCancel = true; cancel.MinWidth = 88; cancel.Margin = new Thickness(8, 0, 0, 0); buttons.Children.Add(cancel);
+            var reset = Ui.Button("恢复默认设置", ResetDefaults); reset.MinWidth = 116; reset.Margin = new Thickness(0); reset.HorizontalAlignment = HorizontalAlignment.Left;
+            var actionRow = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(reset, Dock.Left); actionRow.Children.Add(reset);
+            actionRow.Children.Add(buttons);
             var footerGrid = new Grid();
             footerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             footerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             saveStatus = new TextBlock { Text = statusMessage, TextWrapping = TextWrapping.Wrap, Foreground = UiTheme.Danger, Margin = new Thickness(0, 0, 0, 8), Visibility = string.IsNullOrEmpty(statusMessage) ? Visibility.Collapsed : Visibility.Visible };
             var statusScroll = new ScrollViewer { Content = saveStatus, MaxHeight = 110, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            footerGrid.Children.Add(statusScroll); Grid.SetRow(buttons, 1); footerGrid.Children.Add(buttons);
-            var footer = new Border { Background = UiTheme.Surface, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 10, 22, 10), Child = footerGrid };
+            footerGrid.Children.Add(statusScroll); Grid.SetRow(actionRow, 1); footerGrid.Children.Add(actionRow);
+            var footer = new Border { Background = UiTheme.Surface, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 12, 28, 12), Child = footerGrid };
             Grid.SetRow(footer, 1);
             root.Children.Add(footer);
 
             Content = root;
             UiTheme.Apply(this);
+            pageScroll = null;
             rebuilding = false;
             navigation.SelectedIndex = Math.Max(0, Math.Min(category, navigation.Items.Count - 1));
+            if (offset > 0) Dispatcher.BeginInvoke(new Action(() => { if (pageScroll != null) pageScroll.ScrollToVerticalOffset(offset); }), DispatcherPriority.Loaded);
         }
 
         private ListBoxItem NavigationItem(int index)
@@ -159,11 +174,11 @@ namespace DeskPins.App
             root.AppendChild(grid);
             var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = root };
             var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, Ui.Brush("#EFF4FA"), "root"));
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, UiTheme.Hover, "root"));
             var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
-            selected.Setters.Add(new Setter(Border.BackgroundProperty, Ui.Brush("#E6F0FA"), "root"));
+            selected.Setters.Add(new Setter(Border.BackgroundProperty, UiTheme.Selected, "root"));
             selected.Setters.Add(new Setter(Border.BackgroundProperty, UiTheme.Accent, "accent"));
-            selected.Setters.Add(new Setter(Control.ForegroundProperty, Ui.Brush("#1B4F72")));
+            selected.Setters.Add(new Setter(Control.ForegroundProperty, UiTheme.SelectedText));
             template.Triggers.Add(hover); template.Triggers.Add(selected);
             var focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
             focused.Setters.Add(new Setter(Border.BorderBrushProperty, UiTheme.Accent, "root"));
@@ -171,44 +186,48 @@ namespace DeskPins.App
             var style = new Style(typeof(ListBoxItem));
             style.Setters.Add(new Setter(Control.TemplateProperty, template));
             style.Setters.Add(new Setter(Control.ForegroundProperty, UiTheme.Text));
-            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null));            style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0, 9, 0, 9)));
+            style.Setters.Add(new Setter(Control.FocusVisualStyleProperty, null)); style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0, 9, 0, 9)));
             style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
             return style;
         }
 
-        private void ShowPage()
+        private void ShowPage(bool preserveScroll = false)
         {
             if (pageHost == null) return;
+            double offset = preserveScroll && pageScroll != null ? pageScroll.VerticalOffset : 0;
             foreach (var field in fields.Values) { field.Control = null; field.RefreshFeedback = null; }
             var layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var header = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
-            header.Children.Add(new TextBlock { Text = Ui.Text(categoryNames[category]), FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = UiTheme.Text });
+            var header = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            header.Children.Add(new TextBlock { Text = Ui.Text(categoryNames[category]), FontSize = 24, FontWeight = FontWeights.SemiBold, Foreground = UiTheme.Text });
             header.Children.Add(new Border { Height = 1, Background = UiTheme.Border, Margin = new Thickness(0, 10, 0, 0) });
             layout.Children.Add(header);
             FrameworkElement content;
             if (category == 7)
             {
+                pageScroll = null;
                 content = BuildShortcutsPage();
             }
             else
             {
-                content = new ScrollViewer
+                pageScroll = new ScrollViewer
                 {
                     Content = BuildCategoryPage(), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 6, 0)
                 };
+                content = pageScroll;
             }
             Grid.SetRow(content, 1);
             layout.Children.Add(content);
             pageHost.Content = layout;
             UiTheme.QueueThinScrollBars(this);
+            if (preserveScroll && offset > 0) Dispatcher.BeginInvoke(new Action(() => { if (pageScroll != null) pageScroll.ScrollToVerticalOffset(offset); }), DispatcherPriority.Loaded);
         }
 
         private FrameworkElement BuildCategoryPage()
         {
-            var panel = new StackPanel { MaxWidth = 700, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 20) };
+            var panel = new StackPanel { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 24) };
             switch (category)
             {
                 case 0: BuildApplicationPage(panel); break;
@@ -234,7 +253,7 @@ namespace DeskPins.App
             bool custom = settings.Language != Localization.Chinese && settings.Language != Localization.English;
             if (custom) options.Add(new LanguageOption(settings.Language, Ui.Text("自定义语言文件") + "：" + Path.GetFileName(settings.Language)));
             options.Add(new LanguageOption("@custom", Ui.Text("自定义语言文件…")));
-            var language = new ComboBox { ItemsSource = options, DisplayMemberPath = "Label", Height = 30, SelectedItem = options.FirstOrDefault(o => o.Code == settings.Language) ?? options[0] };
+            var language = new ComboBox { ItemsSource = options, DisplayMemberPath = "Label", Width = 280, Height = 32, HorizontalAlignment = HorizontalAlignment.Left, Style = UiTheme.ComboBoxStyle(false), SelectedItem = options.FirstOrDefault(o => o.Code == settings.Language) ?? options[0] };
             language.SelectionChanged += (s, e) =>
             {
                 if (rebuilding) return;
@@ -250,6 +269,7 @@ namespace DeskPins.App
                 ApplyLanguage(option.Code);
             };
             var grid = SettingsGrid();
+            AddSection(grid, "常规");
             AddRow(grid, "界面语言", language);
             fields["Language"].Control = language;
             AddHintRow(grid, "切换语言后立即预览；保存后应用到整个应用。");
@@ -258,7 +278,7 @@ namespace DeskPins.App
             SwitchRow(grid, "默认新建图片便签", settings.DefaultKind == NoteKind.Image, v => settings.DefaultKind = v ? NoteKind.Image : NoteKind.Text);
             AddRow(grid, "传输文件", FileRow("TransferFile", "DeskPins 传输文件|*.dpx", true));
             NumberControl(grid, "BackupHours", "自动备份间隔（小时，0=关闭）", settings.BackupHours, v => settings.BackupHours = v);
-            NumberControl(grid, "BackupRetentionDays", "自动备份保留上限（天）", settings.BackupRetentionDays, v => settings.BackupRetentionDays = v, 0, 36500, 70);
+            NumberControl(grid, "BackupRetentionDays", "自动备份保留上限（天）", settings.BackupRetentionDays, v => settings.BackupRetentionDays = v, 0, 36500, 88);
             AddHintRow(grid, "超过保留天数的自动备份会在下次自动备份时清理；0 = 不清理。");
             AddSection(grid, "管理列表");
             SwitchRow(grid, "紧凑管理列表", settings.CompactList, v => settings.CompactList = v);
@@ -268,13 +288,14 @@ namespace DeskPins.App
         private void BuildDesktopPage(Panel panel)
         {
             var grid = SettingsGrid();
+            AddSection(grid, "窗口行为");
             SwitchRow(grid, "启动时隐藏全部便签", settings.StartHidden, v => settings.StartHidden = v);
             SwitchRow(grid, "关闭便签前确认", settings.ConfirmClose, v => settings.ConfirmClose = v);
             SwitchRow(grid, "点击一张便签时显示全部便签", settings.ClickMakesVisible, v => settings.ClickMakesVisible = v);
             AddSection(grid, "吸附");
             SwitchRow(grid, "移动和缩放时吸附便签", settings.Snap, v => settings.Snap = v);
-            NumberControl(grid, "SnapDistance", "吸附距离", settings.SnapDistance, v => settings.SnapDistance = v, 0, 100, 70);
-            NumberControl(grid, "SnapGap", "吸附间隙", settings.SnapGap, v => settings.SnapGap = v, 0, 100, 70);
+            NumberControl(grid, "SnapDistance", "吸附距离", settings.SnapDistance, v => settings.SnapDistance = v, 0, 100, 88);
+            NumberControl(grid, "SnapGap", "吸附间隙", settings.SnapGap, v => settings.SnapGap = v, 0, 100, 88);
             AddRow(grid, "双击便签标题栏", ChoiceBox(new[]
             {
                 new Choice("none", Ui.Text("不执行操作")),
@@ -296,12 +317,14 @@ namespace DeskPins.App
             var defaultFont = ChoiceBox(fontChoices, settings.DefaultFontName, v => { settings.DefaultFontName = v; fields["DefaultFontName"].Raw = v; fields["DefaultFontName"].Check(); });
             fields["DefaultFontName"].Control = defaultFont;
             AddRow(grid, "默认字体", defaultFont);
-            NumberControl(grid, "DefaultFontSize", "默认字号（px）", (int)settings.DefaultFontSize, v => settings.DefaultFontSize = v, 1, 200, 70);
+            NumberControl(grid, "DefaultFontSize", "默认字号（px）", (int)settings.DefaultFontSize, v => settings.DefaultFontSize = v, 1, 200, 88);
+            SwitchRow(grid, "打开便签时默认开启滚动模式", settings.DefaultScrollbar, v => settings.DefaultScrollbar = v);
             AddHintRow(grid, "用于桌面和管理器新建便签；不影响已有便签。");
             AddSection(grid, "便签样式");
             int current = Math.Max(0, Math.Min(selectedStyle, settings.Styles.Count - 1));
             var styleItems = new System.Collections.ObjectModel.ObservableCollection<string>(settings.Styles.Select((style, i) => StyleLabel(i)));
-            var styles = new ComboBox { ItemsSource = styleItems, SelectedIndex = current, MinHeight = 30 };
+            var styles = new ComboBox { ItemsSource = styleItems, SelectedIndex = current, Width = 280, Height = 32, HorizontalAlignment = HorizontalAlignment.Left, Style = UiTheme.ComboBoxStyle(false) };
+            styleCombo = styles;
             AddRow(grid, "样式", styles);
             AddHintRow(grid, "第一项控制新建便签的颜色等其他样式；字体和字号使用上方默认设置。");
             var name = TextControl(StyleKey(current, "Name"));
@@ -328,12 +351,14 @@ namespace DeskPins.App
                         fields[StyleKey(current, "FontName")].Raw = style.FontName; fields[StyleKey(current, "FontName")].Check();
                         fields[StyleKey(current, "Foreground")].Raw = style.Foreground; fields[StyleKey(current, "Foreground")].Check();
                         fontColor.Background = Ui.Brush(style.Foreground); fontColor.Tag = style.Foreground; fontColor.ToolTip = style.Foreground;
+                        dirty = true;
                         updateSample();
                     }
                 }
                 catch (Exception ex) { Ui.Error(ex, this); }
             });
             fields[StyleKey(current, "FontName")].Control = fontStyle;
+            fontStyle.Width = 280; fontStyle.HorizontalAlignment = HorizontalAlignment.Left;
             AddRow(grid, "字体样式", fontStyle);
             var noteColor = ColorButton(settings.Styles[current].Color, v => { settings.Styles[current].Color = v; fields[StyleKey(current, "Color")].Raw = v; fields[StyleKey(current, "Color")].Check(); updateSample(); });
             fields[StyleKey(current, "Color")].Control = noteColor;
@@ -343,18 +368,19 @@ namespace DeskPins.App
             AddRow(grid, "不透明度", opacity);
             AddRow(grid, "Tab 宽度（twips）", NumberBox(StyleKey(current, "TabWidth"), "Tab 宽度（twips）", settings.Styles[current].TabWidth, v => settings.Styles[current].TabWidth = v, 1, 10000));
             var sampleText = new TextBlock { Text = Ui.Text("示例便签") + "\nQuick brown fox", TextWrapping = TextWrapping.Wrap, Padding = new Thickness(12), MinHeight = 72 };
-            var noteSample = new Border { Child = sampleText, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1) };
-            var background = new Grid { Background = UiTheme.Selected, MinHeight = 88 };
+            var noteSample = new Border { Child = sampleText, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2), Margin = new Thickness(6) };
+            var background = new Grid { Background = UiTheme.Selected, MinHeight = 100 };
             background.Children.Add(new TextBlock { Text = Ui.Text("透明度背景示例"), Foreground = UiTheme.Muted, Margin = new Thickness(8), VerticalAlignment = VerticalAlignment.Bottom });
             background.Children.Add(noteSample);
             AddRow(grid, "示例", background);
-            SwitchRow(grid, "在便签和堆叠下显示阴影", settings.ShowShadow, v => settings.ShowShadow = v);
+            SwitchRow(grid, "在便签和堆叠下显示阴影", settings.ShowShadow, v => { settings.ShowShadow = v; updateSample(); });
             AddRow(grid, "皮肤文件名", FileRow("SkinPath", "便签皮肤|*.json"));
             panel.Children.Add(grid);
             updateSample = () =>
             {
                 var style = settings.Styles[current];
                 noteSample.Background = Ui.Brush(style.Color); noteSample.Opacity = style.Opacity;
+                noteSample.Effect = Ui.NoteShadow(settings.ShowShadow);
                 sampleText.Foreground = Ui.Brush(style.Foreground);
                 sampleText.FontFamily = new FontFamily(style.FontName); sampleText.FontSize = Math.Max(6, style.FontSize);
                 fontStyle.ToolTip = style.FontName + " " + style.FontSize.ToString("0.#");
@@ -364,7 +390,8 @@ namespace DeskPins.App
             styles.SelectionChanged += (s, e) =>
             {
                 if (updatingStyleLabel || styles.SelectedIndex < 0 || styles.SelectedIndex == current) return;
-                selectedStyle = styles.SelectedIndex; ShowPage();
+                selectedStyle = styles.SelectedIndex; dirty = true; ShowPage(true);
+                Dispatcher.BeginInvoke(new Action(() => { if (styleCombo != null) styleCombo.Focus(); }), DispatcherPriority.Input);
             };
             updateSample();
         }
@@ -400,7 +427,7 @@ namespace DeskPins.App
             SwitchRow(grid, "循环播放声音", settings.AlarmLoop, v => settings.AlarmLoop = v);
             SwitchRow(grid, "闹钟抖动", settings.AlarmJiggle, v => settings.AlarmJiggle = v);
             SwitchRow(grid, "闹钟闪烁边框", settings.AlarmFlash, v => settings.AlarmFlash = v);
-            NumberControl(grid, "SnoozeMinutes", "稍后提醒分钟数", settings.SnoozeMinutes, v => settings.SnoozeMinutes = v, 1, 1440, 70);
+            NumberControl(grid, "SnoozeMinutes", "稍后提醒分钟数", settings.SnoozeMinutes, v => settings.SnoozeMinutes = v, 1, 1440, 88);
             panel.Children.Add(grid);
         }
 
@@ -417,8 +444,8 @@ namespace DeskPins.App
             SwitchRow(grid, "Markdown 自动格式化", settings.MarkdownAutoFormat, v => settings.MarkdownAutoFormat = v);
             AddHintRow(grid, "输入 # 标题、- 列表、> 引用、- [ ] 任务，或在回车 / 粘贴时自动转换 Markdown；关闭后按纯文本处理。");
             AddSection(grid, "Ctrl+滚轮缩放");
-            NumberControl(grid, "ZoomMinFontSize", "最小字号（px）", (int)settings.ZoomMinFontSize, v => settings.ZoomMinFontSize = v, 1, 200, 70);
-            NumberControl(grid, "ZoomMaxFontSize", "最大字号（px）", (int)settings.ZoomMaxFontSize, v => settings.ZoomMaxFontSize = v, 1, 200, 70);
+            NumberControl(grid, "ZoomMinFontSize", "最小字号（px）", (int)settings.ZoomMinFontSize, v => settings.ZoomMinFontSize = v, 1, 200, 88);
+            NumberControl(grid, "ZoomMaxFontSize", "最大字号（px）", (int)settings.ZoomMaxFontSize, v => settings.ZoomMaxFontSize = v, 1, 200, 88);
             AddHintRow(grid, "仅影响文本内容；图片便签仍按既有比例缩放。");
             AddSection(grid, "高亮颜色");
             var palette = new WrapPanel();
@@ -440,7 +467,7 @@ namespace DeskPins.App
                 new Choice("Dim overlay", Ui.Text("暗色遮罩")),
                 new Choice("No overlay", Ui.Text("无遮罩"))
             }, settings.ScreenGrabUi, v => settings.ScreenGrabUi = v));
-            NumberControl(grid, "ImageUndoLevels", "图片撤销层数", settings.ImageUndoLevels, v => settings.ImageUndoLevels = v, 1, 40, 70);
+            NumberControl(grid, "ImageUndoLevels", "图片撤销层数", settings.ImageUndoLevels, v => settings.ImageUndoLevels = v, 1, 40, 88);
             AddRow(grid, "默认图片保存类型", ChoiceBox(new[]
             {
                 new Choice("PNG", "PNG"), new Choice("JPEG", "JPEG"), new Choice("BMP", "BMP"), new Choice("TIFF", "TIFF")
@@ -472,27 +499,32 @@ namespace DeskPins.App
                             if (!Ui.Confirm("目标目录已有 DeskPins 数据库，切换后当前数据不会复制。继续？", this)) return;
                         }
                         else if (!Ui.Confirm("将把当前数据库复制到新目录；保存并重启后生效。继续？", this)) return;
-                        pendingDataDirectory = target; fields["DataDirectory"].Raw = target; fields["DataDirectory"].Check(); directoryApplied = false; ShowPage();
+                        pendingDataDirectory = target; fields["DataDirectory"].Raw = target; fields["DataDirectory"].Check(); directoryApplied = false; dirty = true; ShowPage(true);
                     }
                 }
-                catch (Exception ex) { Ui.Error(ex, this); }
+                catch (Exception ex)
+                {
+                    fields["DataDirectory"].Error = ex.Message;
+                    fields["DataDirectory"].RefreshFeedback();
+                    SetStatus(ex.Message);
+                }
             });
+            pick.MinHeight = 32; pick.Margin = new Thickness(0, 6, 0, 6); pick.HorizontalAlignment = HorizontalAlignment.Left;
             AddRow(grid, "更改数据目录", pick);
             AddHintRow(grid, directoryApplied ? "数据目录已更新，重启 DeskPins 后生效。" : "更改数据目录后需要重启 DeskPins；目标目录为空时会先复制当前数据库。");
             AddHintRow(grid, "以下即时操作始终作用于当前运行目录，与待保存的设置无关。");
             AddSection(grid, "即时导入");
             var imports = new WrapPanel();
-            imports.Children.Add(Ui.Button("导入便签…", () => RunDataAction(() => { var file = Ui.OpenFile("便签与内容|*.dpn;*.sti;*.md;*.rtf;*.txt;*.png;*.jpg;*.bmp", this); if (file != null) host.Import(file); })));
-            imports.Children.Add(Ui.Button("从传输文件导入", () => RunDataAction(() => host.ImportTransfer())));
-            imports.Children.Add(Ui.Button("导入 Stickies v10 数据库…", () => RunDataAction(() => host.ImportStickies())));
+            imports.Children.Add(DataButton("导入便签…", () => RunDataAction(() => { var file = Ui.OpenFile("便签与内容|*.dpn;*.sti;*.md;*.rtf;*.txt;*.png;*.jpg;*.bmp", this); if (file != null) host.Import(file); })));
+            imports.Children.Add(DataButton("从传输文件导入", () => RunDataAction(() => host.ImportTransfer())));
+            imports.Children.Add(DataButton("导入 Stickies v10 数据库…", () => RunDataAction(() => host.ImportStickies())));
             AddFullRow(grid, imports);
             AddSection(grid, "即时备份与恢复");
             AddHintRow(grid, "恢复会先备份当前数据。恢复成功后重新载入设置，未保存的设置草稿将被丢弃。");
             var recovery = new WrapPanel();
-            recovery.Children.Add(Ui.Button("备份…", () => RunDataAction(() => host.Backup())));
-            recovery.Children.Add(Ui.DangerButton("恢复全部…", () => RestoreDraft(false)));
-            recovery.Children.Add(Ui.Button("合并备份…", () => RestoreDraft(true)));
-            recovery.Children.Add(Ui.Button("选择性恢复…", () => RunDataAction(() =>
+            recovery.Children.Add(DataButton("备份…", () => RunDataAction(() => host.Backup())));
+            recovery.Children.Add(DataButton("合并备份…", () => RestoreDraft(true)));
+            recovery.Children.Add(DataButton("选择性恢复…", () => RunDataAction(() =>
             {
                 if (!ConfirmDiscardDraft()) return;
                 var file = Ui.OpenFile("DeskPins 数据库备份|*.dpbackup;*.db", this);
@@ -501,12 +533,23 @@ namespace DeskPins.App
                 if (browser.ShowDialog() == true) ReloadDraft();
             })));
             AddFullRow(grid, recovery);
+            var danger = new WrapPanel();
+            danger.Children.Add(DataButton("恢复全部…", () => RestoreDraft(false), true));
+            AddFullRow(grid, danger);
             AddSection(grid, "即时维护");
-            AddFullRow(grid, Ui.Button("救回屏幕外便签", () => RunDataAction(() => host.Rescue())));
+            var maintain = new WrapPanel();
+            maintain.Children.Add(DataButton("救回屏幕外便签", () => RunDataAction(() => host.Rescue())));
+            AddFullRow(grid, maintain);
             AddSection(grid, "自动清理");
             NumberControl(grid, "ClosedRetentionDays", "自动永久删除 Closed 便签（保留天数）", settings.ClosedRetentionDays, v => settings.ClosedRetentionDays = v);
             AddHintRow(grid, "0 = 一直保留。大于 0 时自动永久删除超过天数的 Closed 便签，无法再恢复；请先备份。");
             panel.Children.Add(grid);
+        }
+        private Button DataButton(string text, Action click, bool danger = false)
+        {
+            var button = danger ? Ui.DangerButton(text, click) : Ui.Button(text, click);
+            button.MinHeight = 32; button.Margin = new Thickness(0, 0, 8, 8);
+            return button;
         }
 
         private bool ConfirmDiscardDraft()
@@ -539,12 +582,13 @@ namespace DeskPins.App
             string languageError = null;
             try { Ui.LoadLanguage(settings.Language); }
             catch (Exception ex) { languageError = ex.Message; Ui.LoadLanguage(Localization.Chinese); }
-            SetStatus(Ui.Text("恢复完成，设置已重新载入；未保存的草稿已丢弃。") + (languageError == null ? "" : "\n" + Ui.Text("语言") + ": " + languageError)); BuildWindow();
+            SetStatus(Ui.Text("恢复完成，设置已重新载入；未保存的草稿已丢弃。") + (languageError == null ? "" : "\n" + Ui.Text("语言") + ": " + languageError)); dirty = false; BuildWindow();
         }
 
         private void BuildNetworkPage(Panel panel)
         {
             var grid = SettingsGrid();
+            AddSection(grid, "网络监听");
             SwitchRow(grid, "启用 TCP 发送 / 接收", settings.Networking, v => settings.Networking = v);
             NumberControl(grid, "NetworkPort", "监听端口", settings.NetworkPort, v => settings.NetworkPort = v, 1, 65535);
             SwitchRow(grid, "使用 DNS 识别发送者", settings.UseDns, v => settings.UseDns = v);
@@ -555,13 +599,14 @@ namespace DeskPins.App
         private void BuildEmailPage(Panel panel)
         {
             var grid = SettingsGrid();
+            AddSection(grid, "邮件发送");
             SwitchRow(grid, "使用默认邮件客户端打开正文草稿（附件使用 SMTP）", settings.EmailViaClient, v => settings.EmailViaClient = v);
             SwitchRow(grid, "启用 SMTP 邮件发送", settings.EmailEnabled, v => settings.EmailEnabled = v);
             AddRow(grid, "SMTP 服务器", TextControl("SmtpHost"));
             NumberControl(grid, "SmtpPort", "端口", settings.SmtpPort, v => settings.SmtpPort = v, 1, 65535);
             SwitchRow(grid, "启用 TLS", settings.SmtpSsl, v => settings.SmtpSsl = v);
             AddRow(grid, "用户名", TextControl("SmtpUser"));
-            var password = new PasswordBox { Password = smtpPassword, MinHeight = 30, Padding = new Thickness(6, 3, 6, 3) };
+            var password = new PasswordBox { Password = smtpPassword, MinHeight = 32 };
             password.PasswordChanged += (s, e) => smtpPassword = password.Password;
             AddRow(grid, "密码（留空保留当前值）", password);
             AddRow(grid, "发件人地址", TextControl("SmtpFrom"));
@@ -575,11 +620,17 @@ namespace DeskPins.App
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.MaxWidth = 720; root.HorizontalAlignment = HorizontalAlignment.Stretch; root.Margin = new Thickness(0, 0, 0, 20);
             var searchLabel = new TextBlock { Text = Ui.Text("搜索快捷键名称或按键"), Foreground = UiTheme.Muted, FontSize = 12, Margin = new Thickness(2, 0, 2, 4) };
             root.Children.Add(searchLabel);
-            var search = new TextBox { Text = shortcutSearch, MinHeight = 30, Margin = new Thickness(0, 0, 0, 12), ToolTip = Ui.Text("搜索快捷键名称或按键") };
-            AutomationProperties.SetName(search, Ui.Text("搜索快捷键名称或按键")); Grid.SetRow(search, 1); root.Children.Add(search);
-            var tabs = new TabControl { BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0, 4, 0, 0) };
+            var search = new TextBox { Text = shortcutSearch, MinHeight = 32, ToolTip = Ui.Text("搜索快捷键名称或按键") };
+            AutomationProperties.SetName(search, Ui.Text("搜索快捷键名称或按键"));
+            var clearSearch = Ui.Button("清除", () => { search.Text = ""; search.Focus(); });
+            clearSearch.MinHeight = 32; clearSearch.Margin = new Thickness(8, 0, 0, 0); clearSearch.Visibility = string.IsNullOrEmpty(shortcutSearch) ? Visibility.Collapsed : Visibility.Visible;
+            var searchPanel = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 12) };
+            DockPanel.SetDock(clearSearch, Dock.Right); searchPanel.Children.Add(clearSearch); searchPanel.Children.Add(search);
+            Grid.SetRow(searchPanel, 1); root.Children.Add(searchPanel);
+            var tabs = new TabControl { Style = UiTheme.TabControlStyle(), ItemContainerStyle = UiTheme.TabItemStyle(), BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
             AutomationProperties.SetName(tabs, Ui.Text("快捷键范围"));
             var searchable = new List<Tuple<FrameworkElement, string, string>>();
             var groups = new List<Tuple<TextBlock, List<FrameworkElement>>>();
@@ -616,7 +667,7 @@ namespace DeskPins.App
             Grid.SetRow(empty, 2); root.Children.Add(empty);
             Action filter = () =>
             {
-                shortcutSearch = search.Text; var query = shortcutSearch.Trim();
+                shortcutSearch = search.Text; var query = shortcutSearch.Trim(); clearSearch.Visibility = shortcutSearch.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 foreach (var item in searchable)
                 {
                     string backup; settings.DisabledShortcuts.TryGetValue(item.Item3, out backup);
@@ -642,7 +693,7 @@ namespace DeskPins.App
 
         private static TabItem HotkeyTab(string title, Panel panel)
         {
-            return new TabItem { Header = Ui.Text(title), Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
+            return new TabItem { Header = Ui.Text(title), Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(0, 0, 6, 0) } };
         }
 
         private FrameworkElement ShortcutRow(string label, string action, string suggested)
@@ -658,22 +709,22 @@ namespace DeskPins.App
             var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 100 });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) });
             var toggle = Switch(enabled);            AutomationProperties.SetName(toggle, Ui.Text(label) + " " + Ui.Text("打开 / 关闭快捷键"));
             toggle.Tag = action;
             row.Children.Add(toggle);
-            var caption = new TextBlock { Text = Ui.Text(label), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Foreground = UiTheme.Text, TextWrapping = TextWrapping.Wrap };
+            var caption = new TextBlock { Text = Ui.Text(label), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Foreground = UiTheme.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 0, 0) };
             Grid.SetColumn(caption, 1); row.Children.Add(caption);
             var modifiers = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetRow(modifiers, 1); Grid.SetColumn(modifiers, 1); Grid.SetColumnSpan(modifiers, 3); modifiers.Margin = new Thickness(0, 7, 0, 0); row.Children.Add(modifiers);
             var shift = ModifierBox("Shift"); var win = ModifierBox("Win"); var ctrl = ModifierBox("Ctrl"); var alt = ModifierBox("Alt");
             modifiers.Children.Add(shift); modifiers.Children.Add(win); modifiers.Children.Add(ctrl); modifiers.Children.Add(alt);
-            var plus = new TextBlock { Text = "+", Foreground = Ui.Brush("#9CA3AF"), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            var plus = new TextBlock { Text = "+", Foreground = UiTheme.Muted, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
             Grid.SetColumn(plus, 2); row.Children.Add(plus);
-            var keyBox = new TextBox { Width = 72, Height = 28, IsReadOnly = false, IsUndoEnabled = false, Focusable = true, IsTabStop = true, TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand, VerticalContentAlignment = VerticalAlignment.Center, BorderBrush = Ui.Brush("#C9CED6"), Background = Brushes.White, Foreground = Ui.Brush("#111827"), ToolTip = Ui.Text("点击后按下按键") };
+            var keyBox = new TextBox { Width = 76, Height = 30, IsReadOnly = false, IsUndoEnabled = false, Focusable = true, IsTabStop = true, TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand, VerticalContentAlignment = VerticalAlignment.Center, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1), Background = UiTheme.Surface, Foreground = UiTheme.Text, Padding = new Thickness(4, 2, 4, 2), FocusVisualStyle = null, ToolTip = Ui.Text("点击后按下按键") };
             AutomationProperties.SetName(keyBox, Ui.Text(label) + " " + Ui.Text("按下新的按键组合"));
             keyBox.Tag = action;
             keyBox.ContextMenu = null;
@@ -682,19 +733,21 @@ namespace DeskPins.App
             keyBox.PreviewTextInput += (s, e) => { e.Handled = true; };
             Grid.SetColumn(keyBox, 3); row.Children.Add(keyBox);
             var shortcutField = fields["Shortcut." + action]; shortcutField.Control = keyBox;
-            var feedback = new TextBlock { Foreground = UiTheme.Danger, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(40, 4, 0, 0) };
+            var feedback = new TextBlock { Foreground = UiTheme.Danger, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(48, 4, 0, 0) };
             var content = new StackPanel(); content.Children.Add(row); content.Children.Add(feedback);
-            var container = new Border { Child = content, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 7, 0, 7) };
+            var container = new Border { Child = content, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 8, 0, 8) };
             shortcutField.RefreshFeedback = () =>
             {
                 feedback.Text = shortcutField.Error ?? ""; feedback.Visibility = string.IsNullOrEmpty(shortcutField.Error) ? Visibility.Collapsed : Visibility.Visible;
                 keyBox.BorderBrush = string.IsNullOrEmpty(shortcutField.Error) ? UiTheme.Border : UiTheme.Danger;
+                keyBox.Background = string.IsNullOrEmpty(shortcutField.Error) ? UiTheme.Surface : UiTheme.DangerBackground;
                 keyBox.ToolTip = shortcutField.Error ?? Ui.Text("点击后按下按键");
             };
             shortcutField.RefreshFeedback();
 
             Action applyParsed = null, commit = null, refreshEnabled = null;
             Action<bool> setEnabled = null;
+            string focusGesture = null; Key focusKey = Key.None; bool focusCaptured = false;
             applyParsed = () =>
             {
                 Key parsedKey; ModifierKeys parsedMods;
@@ -721,6 +774,7 @@ namespace DeskPins.App
                 gesture = value;
                 if (enabled) { settings.DisabledShortcuts.Remove(action); StoreGesture(action, gesture); }
                 else { settings.DisabledShortcuts[action] = gesture; StoreGesture(action, ""); }
+                dirty = true;
                 CheckShortcutFields();
             };
             refreshEnabled = () =>
@@ -752,8 +806,13 @@ namespace DeskPins.App
                     if (!string.IsNullOrWhiteSpace(gesture)) settings.DisabledShortcuts[action] = gesture;
                     StoreGesture(action, "");
                 }
+                dirty = true;
+                dirty = true;
                 CheckShortcutFields(); refreshEnabled();
             };
+
+            keyBox.GotKeyboardFocus += (s, e) => { if (!focusCaptured) { focusGesture = gesture; focusKey = key; focusCaptured = true; } keyBox.SelectAll(); keyBox.Background = UiTheme.Selected; keyBox.ToolTip = Ui.Text("请按下新的按键组合（Esc 取消）"); };
+            keyBox.LostKeyboardFocus += (s, e) => { keyBox.Background = string.IsNullOrEmpty(shortcutField.Error) ? UiTheme.Surface : UiTheme.DangerBackground; keyBox.ToolTip = shortcutField.Error ?? Ui.Text("点击后按下按键"); focusCaptured = false; };
 
             toggle.Checked += (s, e) => { if (!updating) setEnabled(true); };
             toggle.Unchecked += (s, e) => { if (!updating) setEnabled(false); };
@@ -770,7 +829,17 @@ namespace DeskPins.App
                 {
                     e.Handled = true; return;
                 }
-                if (pressed == Key.Escape) { keyBox.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)); e.Handled = true; return; }
+                if (pressed == Key.Escape)
+                {
+                    if (focusCaptured)
+                    {
+                        gesture = focusGesture; key = focusKey; applyParsed();
+                        if (enabled) { settings.DisabledShortcuts.Remove(action); StoreGesture(action, gesture); }
+                        else { settings.DisabledShortcuts[action] = gesture; StoreGesture(action, ""); }
+                        dirty = true; CheckShortcutFields(); refreshEnabled();
+                    }
+                    keyBox.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)); e.Handled = true; return;
+                }
                 if (pressed == Key.Tab && Keyboard.Modifiers == ModifierKeys.Shift) return;
                 var value = GestureString(pressed, Keyboard.Modifiers);
                 if (string.IsNullOrWhiteSpace(value)) { e.Handled = true; return; }
@@ -784,6 +853,7 @@ namespace DeskPins.App
                 keyBox.Text = KeyLabel(key);
                 if (enabled) { settings.DisabledShortcuts.Remove(action); StoreGesture(action, gesture); }
                 else { settings.DisabledShortcuts[action] = gesture; StoreGesture(action, ""); }
+                dirty = true;
                 CheckShortcutFields(); refreshEnabled();
                 e.Handled = true;
             };
@@ -794,44 +864,16 @@ namespace DeskPins.App
 
         private static CheckBox ModifierBox(string text)
         {
-            return new CheckBox { Content = text, FontSize = 12, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+            return new CheckBox { Content = text, Style = UiTheme.CheckBoxStyle(), FontSize = 12, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
         }
 
         private static ToggleButton Switch(bool isChecked)
         {
-            var grid = new FrameworkElementFactory(typeof(Grid));            grid.SetValue(FrameworkElement.WidthProperty, 36d);
-            grid.SetValue(FrameworkElement.HeightProperty, 20d);
-            var track = new FrameworkElementFactory(typeof(Border), "track");
-            track.SetValue(Border.BackgroundProperty, Ui.Brush("#C9CED6"));
-            track.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
-            track.SetValue(Border.BorderThicknessProperty, new Thickness(0));
-            track.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
-            var knob = new FrameworkElementFactory(typeof(Border), "knob");
-            knob.SetValue(FrameworkElement.WidthProperty, 16d);
-            knob.SetValue(FrameworkElement.HeightProperty, 16d);
-            knob.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
-            knob.SetValue(Border.BackgroundProperty, Brushes.White);
-            knob.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
-            knob.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-            knob.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 0, 0, 0));
-            grid.AppendChild(track); grid.AppendChild(knob);
-            var template = new ControlTemplate(typeof(ToggleButton)) { VisualTree = grid };
-            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.BackgroundProperty, Ui.Brush("#AEB7C4"), "track"));
-            var checkedTrigger = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-            checkedTrigger.Setters.Add(new Setter(Border.BackgroundProperty, UiTheme.Accent, "track"));
-            checkedTrigger.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right, "knob"));
-            checkedTrigger.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 2, 0), "knob"));
-            template.Triggers.Add(hover); template.Triggers.Add(checkedTrigger);
-            var focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
-            focused.Setters.Add(new Setter(Border.BorderBrushProperty, UiTheme.Text, "track"));
-            focused.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2), "track"));
-            template.Triggers.Add(focused);
             return new ToggleButton
             {
-                IsChecked = isChecked, Width = 36, Height = 20, Template = template, Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-                Cursor = Cursors.Hand
+                IsChecked = isChecked, Width = 40, Height = 22, Template = UiTheme.SwitchTemplate(), Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand, FocusVisualStyle = null
             };
         }
 
@@ -840,13 +882,13 @@ namespace DeskPins.App
             return new TextBlock
             {
                 Text = Ui.Text(text), TextWrapping = TextWrapping.Wrap, Foreground = UiTheme.Muted,
-                FontSize = 12, LineHeight = 18, Margin = new Thickness(2, 4, 2, 12)
+                FontSize = 12, LineHeight = 18, Margin = new Thickness(2, 0, 2, 10)
             };
         }
 
         private static Grid SettingsGrid()
         {
-            var grid = new Grid { MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 20) };
+            var grid = new Grid { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 16) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             return grid;
@@ -859,16 +901,18 @@ namespace DeskPins.App
         private static void AddRow(Grid grid, string label, FrameworkElement control)
         {
             int row = grid.RowDefinitions.Count; grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var text = new TextBlock { Text = Ui.Text(label), VerticalAlignment = VerticalAlignment.Center, Foreground = UiTheme.Text, Margin = new Thickness(2, 9, 12, 9), TextWrapping = TextWrapping.Wrap };
+            bool tall = control is StackPanel stack && stack.Orientation == Orientation.Vertical;
+            var text = new TextBlock { Text = Ui.Text(label), VerticalAlignment = tall ? VerticalAlignment.Top : VerticalAlignment.Center, Foreground = UiTheme.Text, Margin = tall ? new Thickness(2, 14, 12, 8) : new Thickness(2, 8, 12, 8), TextWrapping = TextWrapping.Wrap };
             Grid.SetRow(text, row); Grid.SetColumn(text, 0); grid.Children.Add(text);
             AutomationProperties.SetName(control, Ui.Text(label));
-            control.Margin = new Thickness(2, 7, 2, 7);
+            control.Margin = new Thickness(0, 6, 0, 6);
+            control.VerticalAlignment = control.VerticalAlignment == VerticalAlignment.Stretch ? VerticalAlignment.Center : control.VerticalAlignment;
             var field = control.Tag as SettingsFieldState;
             FrameworkElement element = control;
             if (field != null)
             {
                 var wrapper = new StackPanel(); wrapper.Children.Add(control);
-                var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiTheme.Danger, FontSize = 12, Margin = new Thickness(2, 0, 2, 4) };
+                var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiTheme.Danger, FontSize = 12, Margin = new Thickness(0, 0, 0, 2) };
                 wrapper.Children.Add(error);
                 var refresh = field.RefreshFeedback;
                 field.RefreshFeedback = () => { if (refresh != null) refresh(); error.Text = field.Error ?? ""; error.Visibility = string.IsNullOrEmpty(field.Error) ? Visibility.Collapsed : Visibility.Visible; };
@@ -878,59 +922,64 @@ namespace DeskPins.App
         }
         private static void AddSection(Grid grid, string title)
         {
-            AddFullRow(grid, new TextBlock { Text = Ui.Text(title), FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = UiTheme.Text, Margin = new Thickness(2, 16, 2, 4) });
+            AddFullRow(grid, new TextBlock { Text = Ui.Text(title), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = UiTheme.Text, Margin = new Thickness(2, 18, 2, 6) });
         }
         private static void AddHintRow(Grid grid, string text) { AddFullRow(grid, Hint(text)); }
         private void SwitchRow(Grid grid, string label, bool value, Action<bool> setter)
         {
-            var panel = new DockPanel { LastChildFill = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 4, 2, 4), MinHeight = 32, Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            var toggle = Switch(value); toggle.Margin = new Thickness(0, 0, 10, 0); DockPanel.SetDock(toggle, Dock.Left);
+            var panel = new DockPanel { LastChildFill = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 3, 2, 3), MinHeight = 36, Background = Brushes.Transparent, Cursor = Cursors.Hand };
+            var toggle = Switch(value); toggle.Margin = new Thickness(16, 0, 0, 0); DockPanel.SetDock(toggle, Dock.Right);
             AutomationProperties.SetName(toggle, Ui.Text(label));
-            toggle.Checked += (s, e) => setter(true); toggle.Unchecked += (s, e) => setter(false);
+            toggle.Checked += (s, e) => { setter(true); dirty = true; };
+            toggle.Unchecked += (s, e) => { setter(false); dirty = true; };
             panel.MouseLeftButtonUp += (s, e) => { if (toggle.IsMouseOver || !toggle.IsEnabled) return; toggle.IsChecked = toggle.IsChecked != true; toggle.Focus(); e.Handled = true; };
+            panel.MouseEnter += (s, e) => panel.Background = UiTheme.Hover;
+            panel.MouseLeave += (s, e) => panel.Background = Brushes.Transparent;
             panel.Children.Add(toggle);
             panel.Children.Add(new TextBlock { Text = Ui.Text(label), VerticalAlignment = VerticalAlignment.Center, Foreground = UiTheme.Text, TextWrapping = TextWrapping.Wrap });
             AddFullRow(grid, panel);
         }
         private TextBox TextControl(string key, double width = double.NaN)
         {
-            var box = new TextBox { Width = width, MinWidth = 60, MinHeight = 30, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 3, 6, 3) };
+            var box = new TextBox { Width = width, MinWidth = 60, MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 4, 8, 4) };
+            if (!double.IsNaN(width)) box.HorizontalAlignment = HorizontalAlignment.Left;
             BindField(box, fields[key]); return box;
         }
-        private TextBox NumberControl(Grid grid, string key, string label, int value, Action<int> setter, int min = 0, int max = int.MaxValue, double width = 70)
+        private TextBox NumberControl(Grid grid, string key, string label, int value, Action<int> setter, int min = 0, int max = int.MaxValue, double width = 88)
         {
             var box = NumberBox(key, label, value, setter, min, max, width);
             AddRow(grid, label, box); return box;
         }
-        private TextBox NumberBox(string key, string label, int value, Action<int> setter, int min = 0, int max = int.MaxValue, double width = 70)
+        private TextBox NumberBox(string key, string label, int value, Action<int> setter, int min = 0, int max = int.MaxValue, double width = 88)
         {
-            var box = new TextBox { Width = width, MinHeight = 30, TextAlignment = TextAlignment.Right, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 3, 6, 3) };
+            var box = new TextBox { Width = width, MinHeight = 32, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 4, 8, 4) };
             BindField(box, fields[key]); return box;
         }
-        private static ComboBox ChoiceBox(IEnumerable<Choice> options, string selected, Action<string> setter, double width = 280)
+        private ComboBox ChoiceBox(IEnumerable<Choice> options, string selected, Action<string> setter, double width = 280)
         {
-            var list = options.ToList(); var box = new ComboBox { ItemsSource = list, DisplayMemberPath = "Label", Width = width, Height = 28, SelectedItem = list.FirstOrDefault(c => c.Code == selected) ?? list.FirstOrDefault() };
-            box.SelectionChanged += (s, e) => { var choice = box.SelectedItem as Choice; if (choice != null) setter(choice.Code); };
+            var list = options.ToList();
+            var box = new ComboBox { ItemsSource = list, DisplayMemberPath = "Label", Width = width, Height = 32, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Style = UiTheme.ComboBoxStyle(false), SelectedItem = list.FirstOrDefault(c => c.Code == selected) ?? list.FirstOrDefault() };
+            box.SelectionChanged += (s, e) => { var choice = box.SelectedItem as Choice; if (choice != null) { setter(choice.Code); dirty = true; } };
             return box;
         }
         private Button ColorButton(string color, Action<string> setter)
         {
             var current = color ?? "#FFFFB4";
-            var button = new Button { Style = UiTheme.ButtonStyle(), Width = 54, Height = 30, Padding = new Thickness(0), Margin = new Thickness(0), Background = Ui.Brush(current), BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1), ToolTip = current, Tag = current };
+            var button = new Button { Style = UiTheme.ButtonStyle(), Width = 56, Height = 32, Padding = new Thickness(0), Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Background = Ui.Brush(current), BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1), ToolTip = current, Tag = current };
             AutomationProperties.SetName(button, Ui.Text("颜色") + " " + current);
-            button.Click += (s, e) => { try { var picked = Ui.Color(button.Tag as string ?? current); if (picked != null) { current = picked; button.Tag = picked; button.Background = Ui.Brush(picked); button.ToolTip = picked; setter(picked); } } catch (Exception ex) { Ui.Error(ex, this); } };
+            button.Click += (s, e) => { try { var picked = Ui.Color(button.Tag as string ?? current); if (picked != null) { current = picked; button.Tag = picked; button.Background = Ui.Brush(picked); button.ToolTip = picked; setter(picked); dirty = true; } } catch (Exception ex) { Ui.Error(ex, this); } };
             return button;
         }
         private FrameworkElement FileRow(string key, string filter, bool save = false, bool sound = false)
         {
-            var panel = new DockPanel { LastChildFill = true };
+            var panel = new DockPanel { LastChildFill = true, HorizontalAlignment = HorizontalAlignment.Stretch };
             var box = TextControl(key);
             var browse = Ui.Button("浏览…", () => { var picked = save ? Ui.SaveFile(filter, "transfer.dpx", this) : Ui.OpenFile(filter, this); if (picked != null) box.Text = picked; });
-            browse.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(browse, Dock.Right); panel.Children.Add(browse);
+            browse.MinHeight = 32; browse.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(browse, Dock.Right); panel.Children.Add(browse);
             if (sound)
             {
                 var play = Ui.Button("播放", () => PlaySound(box.Text));
-                play.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(play, Dock.Right); panel.Children.Add(play);
+                play.MinHeight = 32; play.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(play, Dock.Right); panel.Children.Add(play);
             }
             panel.Children.Add(box); return panel;
         }
@@ -942,7 +991,7 @@ namespace DeskPins.App
         }
         private static TextBox PathText(string path)
         {
-            return new TextBox { Text = path ?? "", IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0, 4, 0, 4), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = path };
+            return new TextBox { Text = path ?? "", IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Background = UiTheme.Background, BorderBrush = UiTheme.Border, BorderThickness = new Thickness(1), Padding = new Thickness(8, 4, 8, 4), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch, ToolTip = path };
         }
         private sealed class NativeDialogOwner : System.Windows.Forms.IWin32Window
         {
@@ -989,6 +1038,7 @@ namespace DeskPins.App
             }
             fields["Language"].Raw = settings.Language;
             fields["Language"].Check();
+            if (code != previous) dirty = true;
             BuildWindow();
         }
 
@@ -1034,10 +1084,10 @@ namespace DeskPins.App
             {
                 var field = linkSchemeFields[i];
                 var row = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 2) };
-                var box = new TextBox { MinWidth = 180, MinHeight = 30, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 3, 6, 3) };
+                var box = new TextBox { MinWidth = 180, MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 4, 8, 4) };
                 BindField(box, field);
                 AutomationProperties.SetName(box, Ui.Text("链接协议") + " " + (i + 1));
-                var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiTheme.Danger, FontSize = 12, Margin = new Thickness(2, 2, 2, 0) };
+                var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiTheme.Danger, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) };
                 var refresh = field.RefreshFeedback;
                 field.RefreshFeedback = () =>
                 {
@@ -1053,9 +1103,10 @@ namespace DeskPins.App
                     field.Control = null;
                     field.RefreshFeedback = null;
                     ApplyLinkSchemeFields();
-                    ShowPage();
+                    dirty = true;
+                    ShowPage(true);
                 });
-                delete.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(delete, Dock.Right); row.Children.Add(delete);
+                delete.MinHeight = 32; delete.MinWidth = 64; delete.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(delete, Dock.Right); row.Children.Add(delete);
                 row.Children.Add(box);
                 var column = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
                 column.Children.Add(row); column.Children.Add(error);
@@ -1068,7 +1119,7 @@ namespace DeskPins.App
                 var field = AddLinkSchemeField("");
                 LocateField(field);
             });
-            add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(0, 2, 2, 0);
+            add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(0, 2, 0, 0); add.MinHeight = 32;
             panel.Children.Add(add);
             return panel;
         }
@@ -1160,13 +1211,14 @@ namespace DeskPins.App
             field.RefreshFeedback = () =>
             {
                 bool invalid = !string.IsNullOrEmpty(field.Error);
-                box.BorderBrush = invalid ? UiTheme.Danger : UiTheme.Border;
-                box.BorderThickness = new Thickness(invalid ? 2 : 1);
+                if (invalid) box.BorderBrush = UiTheme.Danger; else box.ClearValue(Control.BorderBrushProperty);
+                box.BorderThickness = new Thickness(1);
+                box.Background = invalid ? UiTheme.DangerBackground : UiTheme.Surface;
                 box.ToolTip = invalid ? field.Error : null;
                 AutomationProperties.SetHelpText(box, field.Error ?? "");
             };
             field.Check();
-            box.TextChanged += (s, e) => { field.Raw = box.Text; field.Check(); if (validationStatus) SetStatus(""); };
+            box.TextChanged += (s, e) => { field.Raw = box.Text; field.Check(); dirty = true; if (validationStatus) SetStatus(""); };
         }
 
         private void LocateField(SettingsFieldState field)
@@ -1174,13 +1226,13 @@ namespace DeskPins.App
             category = field.Category;
             if (field.StyleIndex >= 0) selectedStyle = field.StyleIndex;
             if (field.ShortcutTab >= 0) { shortcutTab = field.ShortcutTab; shortcutSearch = ""; }
-            if (navigation.SelectedIndex == category) ShowPage(); else navigation.SelectedIndex = category;
+            if (navigation.SelectedIndex == category) ShowPage(true); else navigation.SelectedIndex = category;
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (field.Control == null) return;
                 field.Control.BringIntoView(); field.Control.Focus();
                 var box = field.Control as TextBox; if (box != null) box.SelectAll();
-            }));
+            }), DispatcherPriority.Input);
         }
 
         private void CheckShortcutFields()
@@ -1215,6 +1267,18 @@ namespace DeskPins.App
                 }
             }
             foreach (var field in fields.Values.Where(f => f.Category == 7)) if (field.RefreshFeedback != null) field.RefreshFeedback();
+        }
+
+        private void ResetDefaults()
+        {
+            if (!Ui.Confirm("恢复默认设置？未保存的修改将被覆盖。", this)) return;
+            settings = new Settings(); settings.Normalize();
+            smtpPassword = ""; selectedStyle = 0; shortcutSearch = ""; directoryApplied = false;
+            InitializeFields();
+            try { Ui.LoadLanguage(settings.Language); } catch { Ui.LoadLanguage(Localization.Chinese); }
+            dirty = true;
+            BuildWindow();
+            SetStatus(Ui.Text("已恢复默认设置（尚未保存）。"));
         }
 
         private void SetStatus(string message)
@@ -1255,6 +1319,7 @@ namespace DeskPins.App
                 var committed = Json.Read<Settings>(Json.Bytes(settings));
                 host.Library.Atomic(() => { host.Library.Catalog.Settings = committed; host.Library.SaveCatalog(); });
                 committedThisSave = true;
+                dirty = false;
                 originalLanguage = settings.Language;
                 originalRetentionDays = settings.ClosedRetentionDays;
                 smtpPassword = "";
@@ -1279,6 +1344,7 @@ namespace DeskPins.App
                     ShowPage(); return;
                 }
                 if (dataDirectoryChanged) MessageBox.Show(this, Ui.Text("数据目录已更新，重启 DeskPins 后生效。"), "DeskPins", MessageBoxButton.OK, MessageBoxImage.Information);
+                allowClose = true;
                 Close();
             }
             catch (Exception ex) { SetStatus(Ui.Text(committedThisSave ? "设置已保存，但部分操作未应用。取消或关闭不会撤销已保存的设置；修正后可再次保存重试。" : "设置未保存。") + " " + ex.Message); Ui.Error(ex, this); }

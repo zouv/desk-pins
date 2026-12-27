@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -50,7 +50,7 @@ namespace DeskPins.Core
             try { if (inTransaction) write(); else Repository.Transaction(write); }
             catch { }
         }
-        public Note Create(NoteKind kind = NoteKind.Text) { var n = new Note { Kind = kind, Body = new byte[0], PlainText = "", Number = AllocateNumber() }; Catalog.Settings.Styles[0].Apply(n); n.FontName = Catalog.Settings.DefaultFontName; n.FontSize = Catalog.Settings.DefaultFontSize; n.WakeTopmost = Catalog.Settings.WakeTopmostMode == "off" ? false : Catalog.Settings.WakeTopmostMode == "on" ? true : n.Topmost; n.WakeAlarm = Catalog.Settings.WakeAlarm; n.WakeSound = Catalog.Settings.WakeSoundEnabled; n.Left += Notes.Count % 8 * 22; n.Top += Notes.Count % 8 * 22; Notes.Add(n.Id, n); Save(n); PersistNumbers(null, true); return n; }
+        public Note Create(NoteKind kind = NoteKind.Text) { var n = new Note { Kind = kind, Body = new byte[0], PlainText = "", Number = AllocateNumber() }; Catalog.Settings.Styles[0].Apply(n); n.FontName = Catalog.Settings.DefaultFontName; n.FontSize = Catalog.Settings.DefaultFontSize; n.WakeTopmost = Catalog.Settings.WakeTopmostMode == "off" ? false : Catalog.Settings.WakeTopmostMode == "on" ? true : n.Topmost; n.WakeAlarm = Catalog.Settings.WakeAlarm; n.WakeSound = Catalog.Settings.WakeSoundEnabled; n.Scrollbar = Catalog.Settings.DefaultScrollbar; n.Left += Notes.Count % 8 * 22; n.Top += Notes.Count % 8 * 22; Notes.Add(n.Id, n); Save(n); PersistNumbers(null, true); return n; }
         public void Add(Note n) { if (Notes.ContainsKey(n.Id)) n.Id = Guid.NewGuid().ToString("N"); n.Number = AllocateNumber(); Notes.Add(n.Id, n); Save(n); PersistNumbers(null, true); }
         public Note Copy(Note n) { Load(n); var c = n.Clone(); c.Number = AllocateNumber(); c.Left += 20; c.Top += 20; c.State = NoteState.Desktop; c.StackId = ""; c.TabGroupId = ""; c.TabOrder = 0; c.Attachment = null; c.Repeat = null; c.WakeUtc = null; c.AlarmUtc = null; c.Encrypted = false; Notes.Add(c.Id, c); Save(c); PersistNumbers(null, true); return c; }
         public void Load(Note n)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
@@ -57,7 +57,7 @@ namespace DeskPins.App
         public static Button DangerButton(string text, Action click, double width = double.NaN) { return CreateButton(text, click, width, false, true); }
         private static Button CreateButton(string text, Action click, double width, bool primary, bool danger)
         {
-            var b = new Button { Content = Text(text), Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(4), MinHeight = 30, Width = width, Style = UiTheme.ButtonStyle(primary, danger) };
+            var b = new Button { Content = Text(text), Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(4), MinHeight = 32, Width = width, Style = UiTheme.ButtonStyle(primary, danger) };
             b.Click += (s, e) => { try { click(); } catch (Exception ex) { Error(ex, Window.GetWindow(b)); } }; return b;
         }
         public static void FitDialog(Window window, double minWidth = 360, double minHeight = 240)
